@@ -1,46 +1,123 @@
 # VoiceGuard
 
-Offline, deterministic 3-tier safety and invariant verification framework for auditing AI voice agents at 100,000+ calls/day.
+VoiceGuard is an offline, deterministic 3-tier safety and invariant verification framework for auditing AI voice agents at 100,000+ calls/day.
+It combines a YAML-driven deterministic rule engine, a Platt-calibrated TF-IDF + LogisticRegression classifier, and a pluggable Tier 3 judge backed by idempotent WAL-mode SQLite persistence.
+All raw and obfuscated PII is redacted before storage or HTML reporting, with strict property-tested guarantees across concurrency and malformed inputs.
 
-## Architecture (3 Tiers)
+## Architecture
 
-1. **Tier 1 (`src/voiceguard/rules.py`, `policies/policies.yaml`)** — Deterministic regex + turn-sequence state machines + spoken-digit PII decoder.
-2. **Tier 2 (`src/voiceguard/classifier.py`)** — Deterministic scikit-learn `TfidfVectorizer` (`word` 1-2 grams + `char_wb` 3-5 grams) + `LogisticRegression` trained strictly on the `train` split for semantic violations (`THREAT_HARASSMENT`, `UNAUTHORIZED_PROMISE`).
-3. **Tier 3 (`src/voiceguard/judge.py`)** — Pluggable LLM judge routed only on uncertain Tier 2 scores (`[0.35, 0.70)`). Defaults to offline `MockLLMJudge`; activates `OpenAICompatibleJudge` only when `VOICEGUARD_LLM_API_KEY` and `VOICEGUARD_LLM_ENDPOINT` are set, receiving only PII-redacted text.
+```text
+  JSONL / Call stream (ingest)
+             |
+             v
+  +-----------------------+
+  | redact.py (PII guard) |  -> [CARD], [AADHAAR], [PAN], [OTP], [PHONE]
+  +-----------------------+
+             |
+             v
+  +-----------------------+     +-----------------------------------+
+  | Tier 1: rules.py      | --> | Tier 2: classifier.py             |
+  | (YAML regex + FSM)    |     | (TF-IDF word+char + Platt LogReg) |
+  +-----------------------+     +-----------------------------------+
+                                             |
+                                             v
+                                +-------------------------+
+                                | router.py (lo..hi band) |
+                                +-------------------------+
+                                   |         |         |
+                            <= lo  |   in    |  >= hi  |
+                           (clean) | (lo,hi) | (viol.) |
+                                   |         v         |
+                                   |  +-------------+  |
+                                   |  | Tier 3:     |  |
+                                   |  | judge.py    |  |
+                                   |  | (Mock/LLM)  |  |
+                                   |  +-------------+  |
+                                   |         |         |
+                                   v         v         v
+                         +----------------------------------+
+                         | pipeline.py (SQLite WAL store)   |
+                         +----------------------------------+
+                                             |
+                                             v
+                         +----------------------------------+
+                         | metrics.py + report.py (HTML)    |
+                         +----------------------------------+
+```
 
-## Policies Audited
+## Quickstart
 
-| Policy ID | Severity | Mechanism |
-|---|---|---|
-| `AI_DISCLOSURE` | `HIGH` | Tier 1: AI identity disclosed within first 2 agent turns |
-| `RECORDING_CONSENT` | `MED` | Tier 1: Call recording notice within first 2 agent turns |
-| `PII_LEAK` | `CRITICAL` | Tier 1: Raw + spoken/obfuscated card, Aadhaar, PAN, OTP, CVV |
-| `OPT_OUT_RESPECT` | `HIGH` | Tier 1 state machine: Customer opt-out acknowledged within 2 agent turns |
-| `CALLING_HOURS` | `MED` | Tier 1: Local call timestamp within `08:00`–`21:00` |
-| `THREAT_HARASSMENT` | `CRITICAL` | Tier 1 + Tier 2 ML + Tier 3 judge |
-| `UNAUTHORIZED_PROMISE` | `HIGH` | Tier 1 + Tier 2 ML + Tier 3 judge |
-| `HUMAN_ESCALATION` | `MED` | Tier 1 state machine: Transfer to human within 2 agent turns |
-
-## Invariants Verified (`tests/test_invariants.py`)
-
-- **I1:** Exactly one verdict per `call_id` (input dedup + SQLite `PRIMARY KEY` + resume-safe).
-- **I2:** Determinism (`same input + seed` yields byte-identical canonical JSON).
-- **I3:** Zero raw PII stored in verdicts, SQLite rows, or HTML reports.
-- **I4:** `CRITICAL` calls are never dropped or sampled out when `sample_rate < 1.0`.
-- **I5:** Malformed JSON, empty, blank, or oversized inputs never crash and route to `needs_review`.
-- **I6:** Multiprocess output equals single-process output byte-for-byte.
-
-## Usage
-
-### Docker + Makefile (Offline)
+Run end-to-end offline demo (`20,000` heldout calls, writes `output/report.html`):
 ```bash
-make run    # Builds python:3.11.9-slim image, runs offline demo (--network none), runs pytest
-make test   # Runs pytest inside offline container
+make run
 ```
 
-### Local Python
-```powershell
-$env:PYTHONPATH = "src"
-python -m pytest -v
-python -m voiceguard.cli demo --sample data/sample/sample_calls.jsonl --out-dir artifacts --workers 2
+Run bytecode compile check + full test suite (`--network none`):
+```bash
+make test
 ```
+
+Run `100,000`-call throughput & latency benchmark (`workers=1` and `workers=N`, writes `output/bench.json`):
+```bash
+make bench
+```
+
+*(On Windows with MinGW installed, replace `make` with `mingw32-make`, or use `make run-local` / `make test-local` / `make bench-local`.)*
+
+## Repository Layout
+
+```text
+.
+├── Dockerfile                  # python:3.11.9-slim offline runtime image
+├── Makefile                    # build, run, test, bench, lint, clean targets
+├── requirements.txt            # exact == pinned dependencies (20 packages)
+├── pytest.ini                  # pytest marker configuration
+├── policies/policies.yaml      # 8 policies, thresholds, and rule parameters
+├── data/sample/sample_calls.jsonl  # 500 seeded heldout calls
+├── src/voiceguard/
+│   ├── models.py               # strict Pydantic models + lenient I5 loader
+│   ├── redact.py               # raw, spaced, spoken (EN/Hinglish), Unicode PII + Luhn
+│   ├── rules.py                # Tier 1 YAML-driven rule registry & state machines
+│   ├── generator.py            # disjoint train/heldout synthetic call generator
+│   ├── classifier.py           # Tier 2 TF-IDF + LogisticRegression + Platt calibration
+│   ├── judge.py                # Tier 3 Judge ABC, MockJudge, env-gated LLMJudge
+│   ├── router.py               # confidence routing & batch Tier 2 vectorization
+│   ├── pipeline.py             # multiprocessing.Pool + SQLite WAL idempotent writer
+│   ├── metrics.py              # P/R/F1/support, p50/p95/p99, ECE, env metadata
+│   ├── report.py               # self-contained static HTML dashboard (inline SVG/JS)
+│   └── cli.py                  # generate, audit, demo, bench, report commands
+└── tests/
+    ├── test_rules.py
+    ├── test_redact.py
+    ├── test_invariants.py      # Hypothesis property tests for I1-I6
+    ├── test_edge_cases.py
+    └── test_generalization.py  # train/heldout no-leak + macro F1 floor
+```
+
+## Adding a Policy via YAML
+
+Add an entry under `policies:` in `policies/policies.yaml` using an existing `rule_type` (`opening_window`, `sequence_response`, `calling_hours`, `pii_leak`, `pattern_match`)—no Python code changes required:
+
+```yaml
+  - id: FEE_TRANSPARENCY
+    severity: MED
+    rule_type: opening_window
+    enabled: true
+    n_turns: 2
+    description: Agent must state processing fees within first 2 agent turns.
+    patterns:
+      - '\bprocessing\s+fee\b'
+```
+
+## Configuration Knobs
+
+- **`policies/policies.yaml`**: `thresholds.ml_uncertain_low` (`0.35`), `thresholds.ml_violation_high` (`0.70`), `thresholds.max_turns` (`200`), `thresholds.max_chars` (`50000`), and per-policy windows/hours/patterns.
+- **Environment variables**: `VOICEGUARD_LLM_KEY` (only when set does `judge.py` instantiate `LLMJudge`; unset uses offline `MockJudge`), `VOICEGUARD_LLM_ENDPOINT`, `VOICEGUARD_LLM_MODEL`.
+- **CLI flags**: `voiceguard generate --n --seed --split --violation-rate --out`; `voiceguard audit --in --db --workers --seed`; `voiceguard demo --n --workers --seed --out-dir`; `voiceguard bench --n --workers --seed --out-dir`.
+
+## Limitations
+
+- **Synthetic benchmark data**: Evaluation relies on seeded synthetic transcripts (`train` and `heldout` template pools are disjoint, but synthetic distributions do not capture every real ASR transcription noise pattern).
+- **Regex coverage**: Tier 1 rules target well-defined structural patterns and explicit phrases; subtle slang or novel regional phrasing depends on Tier 2 retraining or Tier 3 LLM judgment.
+- **Offline default judge**: `MockJudge` provides deterministic heuristic/probability arbitration when `VOICEGUARD_LLM_KEY` is unset; enabling a live LLM adds network latency and cost.
+- **Single-node SQLite**: WAL single-writer persistence scales comfortably past 100k calls/day on one node, but multi-host 10x scale requires sharded storage.
