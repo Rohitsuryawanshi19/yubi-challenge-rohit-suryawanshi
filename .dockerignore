@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.git/
+.freebuff/
+.pytest_cache/
+.hypothesis/
+artifacts/
+output/
+.venv/
+*.db
+*.db-shm
+*.db-wal

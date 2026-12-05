@@ -1,0 +1,327 @@
+"""Idempotent, resume-safe, multiprocessing.Pool SQLite audit pipeline (I1-I6)."""
+
+from __future__ import annotations
+
+import hashlib
+import multiprocessing as mp
+import sqlite3
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from voiceguard.models import Verdict, fallback_call_id
+from voiceguard.router import route_batch
+
+_WORKER_SEED: int = 42
+_WORKER_POLICY_PATH: str | None = None
+_WORKER_JUDGE_SAMPLE_RATE: float = 1.0
+_WORKER_MODEL_PATH: str | None = None
+_WORKER_CLF: Any = None
+
+
+def _init_worker(
+    seed: int,
+    policy_path: str | None,
+    judge_sample_rate: float,
+    model_path: str | None,
+) -> None:
+    """Initialize deterministic Tier 1/2 state once per pure worker process."""
+    global _WORKER_SEED, _WORKER_POLICY_PATH, _WORKER_JUDGE_SAMPLE_RATE, _WORKER_MODEL_PATH, _WORKER_CLF
+    _WORKER_SEED = seed
+    _WORKER_POLICY_PATH = policy_path
+    _WORKER_JUDGE_SAMPLE_RATE = judge_sample_rate
+    _WORKER_MODEL_PATH = model_path
+    from voiceguard.classifier import SemanticViolationClassifier, get_classifier
+    from voiceguard.rules import get_rule_engine
+
+    get_rule_engine(policy_path)
+    if model_path and Path(model_path).exists():
+        _WORKER_CLF = SemanticViolationClassifier.load(model_path)
+    else:
+        _WORKER_CLF = get_classifier(seed=seed)
+
+
+def _eval_batch_worker(batch: list[tuple[int, Any]]) -> list[tuple[int, str, str, str | None, float]]:
+    """Pure worker batch evaluation returning (idx, canonical_json, status, max_sev, latency_ms)."""
+    t0 = time.monotonic()
+    raws = [raw for _, raw in batch]
+    try:
+        verdicts = route_batch(
+            raws,
+            seed=_WORKER_SEED,
+            policy_path=_WORKER_POLICY_PATH,
+            classifier=_WORKER_CLF,
+            judge_sample_rate=_WORKER_JUDGE_SAMPLE_RATE,
+        )
+        batch_ms = (time.monotonic() - t0) * 1000.0
+        per_call_ms = batch_ms / max(1, len(batch))
+        return [
+            (idx, v.to_canonical_json(), v.status, v.max_severity(), per_call_ms)
+            for (idx, _), v in zip(batch, verdicts)
+        ]
+    except Exception as exc:
+        per_call_ms = ((time.monotonic() - t0) * 1000.0) / max(1, len(batch))
+        out = []
+        for idx, raw in batch:
+            v = Verdict(
+                call_id=fallback_call_id(raw),
+                violations=[],
+                status="needs_review",
+                tiers_run=[],
+                redacted_turns=[],
+                review_reason=f"worker_error:{type(exc).__name__}",
+            )
+            out.append((idx, v.to_canonical_json(), v.status, None, per_call_ms))
+        return out
+
+
+@dataclass
+class PipelineResult:
+    """Output bundle from running AuditPipeline."""
+
+    verdicts: list[Verdict]
+    latencies_ms: list[float]
+    total_elapsed_s: float
+    throughput_calls_per_sec: float
+    resumed_count: int
+    duplicates_skipped: int
+    newly_processed_count: int
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _iter_chunks(items: list[tuple[int, Any]], chunk_size: int) -> Iterable[list[tuple[int, Any]]]:
+    for i in range(0, len(items), chunk_size):
+        yield items[i : i + chunk_size]
+
+
+class AuditPipeline:
+    """SQLite WAL single-writer, resume-safe, deterministic audit pipeline."""
+
+    def __init__(
+        self,
+        db_path: str | Path,
+        seed: int = 42,
+        policy_path: str | Path | None = None,
+        model_path: str | Path | None = None,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.seed = seed
+        self.policy_path = str(policy_path) if policy_path else None
+        self.model_path = str(model_path) if model_path else None
+        self._ensure_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
+
+    def _ensure_schema(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS verdicts (
+                    call_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    verdict_json TEXT NOT NULL,
+                    processed_at TEXT NOT NULL,
+                    input_order INTEGER NOT NULL,
+                    max_severity TEXT,
+                    latency_ms REAL NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS audit_runs (
+                    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT NOT NULL,
+                    total_input INTEGER NOT NULL,
+                    newly_processed INTEGER NOT NULL,
+                    duplicates_skipped INTEGER NOT NULL,
+                    resumed_skipped INTEGER NOT NULL,
+                    workers INTEGER NOT NULL,
+                    elapsed_s REAL NOT NULL,
+                    throughput_cps REAL NOT NULL
+                )
+                """
+            )
+            conn.commit()
+
+    def _existing_verdicts(self) -> dict[str, tuple[Verdict, float]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT call_id, verdict_json, latency_ms FROM verdicts").fetchall()
+        return {
+            cid: (Verdict.model_validate_json(vjson), float(lat))
+            for cid, vjson, lat in rows
+        }
+
+    def run_records(
+        self,
+        records: Iterable[Any],
+        workers: int = 1,
+        sample_rate: float = 1.0,
+        judge_sample_rate: float = 1.0,
+        chunk_size: int = 500,
+        on_chunk_committed: Callable[[int], None] | None = None,
+    ) -> PipelineResult:
+        """Audit iterable of raw records idempotently in chunked batches."""
+        started_iso = _utc_now_iso()
+        t_start = time.monotonic()
+
+        total_input = 0
+        duplicates_skipped = 0
+        deduped: list[tuple[int, str, Any]] = []
+        seen_keys: set[str] = set()
+
+        for raw in records:
+            total_input += 1
+            key = fallback_call_id(raw)
+            if key in seen_keys:
+                duplicates_skipped += 1
+                continue
+            seen_keys.add(key)
+            deduped.append((len(deduped), key, raw))
+
+        existing = self._existing_verdicts()
+        pending: list[tuple[int, Any]] = []
+        resumed_count = 0
+        for idx, key, raw in deduped:
+            if key in existing:
+                resumed_count += 1
+            else:
+                pending.append((idx, raw))
+
+        newly_processed = 0
+        newly_map: dict[str, tuple[Verdict, float]] = {}
+
+        if pending:
+            if workers > 1:
+                ctx = mp.get_context()
+                sub_size = 250
+                with ctx.Pool(
+                    processes=workers,
+                    initializer=_init_worker,
+                    initargs=(self.seed, self.policy_path, judge_sample_rate, self.model_path),
+                ) as pool:
+                    for chunk_idx, chunk in enumerate(_iter_chunks(pending, chunk_size)):
+                        sub_batches = list(_iter_chunks(chunk, sub_size))
+                        nested = pool.map(_eval_batch_worker, sub_batches)
+                        flat = [row for sub in nested for row in sub]
+                        self._commit_chunk(flat, newly_map)
+                        newly_processed += len(flat)
+                        if on_chunk_committed:
+                            on_chunk_committed(chunk_idx)
+            else:
+                _init_worker(self.seed, self.policy_path, judge_sample_rate, self.model_path)
+                for chunk_idx, chunk in enumerate(_iter_chunks(pending, chunk_size)):
+                    flat = _eval_batch_worker(chunk)
+                    self._commit_chunk(flat, newly_map)
+                    newly_processed += len(flat)
+                    if on_chunk_committed:
+                        on_chunk_committed(chunk_idx)
+
+        merged_map: dict[str, tuple[Verdict, float]] = dict(existing)
+        merged_map.update(newly_map)
+
+        all_verdicts: list[Verdict] = []
+        all_latencies: list[float] = []
+        for _, key, _ in deduped:
+            v, lat = merged_map[key]
+            if sample_rate < 1.0 and v.max_severity() != "CRITICAL":
+                bucket = int(hashlib.sha256(v.call_id.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+                if bucket > sample_rate:
+                    continue
+            all_verdicts.append(v)
+            all_latencies.append(lat)
+
+        elapsed_s = max(1e-6, time.monotonic() - t_start)
+        throughput = round(len(deduped) / elapsed_s, 2)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_runs (
+                    started_at, finished_at, total_input, newly_processed,
+                    duplicates_skipped, resumed_skipped, workers, elapsed_s, throughput_cps
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    started_iso,
+                    _utc_now_iso(),
+                    total_input,
+                    newly_processed,
+                    duplicates_skipped + resumed_count,
+                    resumed_count,
+                    workers,
+                    round(elapsed_s, 4),
+                    throughput,
+                ),
+            )
+            conn.commit()
+
+        return PipelineResult(
+            verdicts=all_verdicts,
+            latencies_ms=all_latencies,
+            total_elapsed_s=elapsed_s,
+            throughput_calls_per_sec=throughput,
+            resumed_count=resumed_count,
+            duplicates_skipped=duplicates_skipped + resumed_count,
+            newly_processed_count=newly_processed,
+        )
+
+    def _commit_chunk(
+        self,
+        raw_results: list[tuple[int, str, str, str | None, float]],
+        newly_map: dict[str, tuple[Verdict, float]],
+    ) -> None:
+        raw_results.sort(key=lambda r: r[0])
+        now_iso = _utc_now_iso()
+        rows = []
+        for idx, vjson, status, max_sev, lat_ms in raw_results:
+            v = Verdict.model_validate_json(vjson)
+            newly_map[v.call_id] = (v, lat_ms)
+            rows.append((v.call_id, status, vjson, now_iso, idx, max_sev, lat_ms))
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO verdicts (
+                    call_id, status, verdict_json, processed_at, input_order, max_severity, latency_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            conn.commit()
+
+    def run_jsonl(
+        self,
+        input_path: str | Path,
+        workers: int = 1,
+        sample_rate: float = 1.0,
+        judge_sample_rate: float = 1.0,
+        chunk_size: int = 500,
+        on_chunk_committed: Callable[[int], None] | None = None,
+    ) -> PipelineResult:
+        """Stream non-empty JSONL lines (preserving malformed lines for I5) and run audit."""
+
+        def _line_iter() -> Iterable[str]:
+            with Path(input_path).open("r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    stripped = line.strip()
+                    if stripped:
+                        yield stripped
+
+        return self.run_records(
+            _line_iter(),
+            workers=workers,
+            sample_rate=sample_rate,
+            judge_sample_rate=judge_sample_rate,
+            chunk_size=chunk_size,
+            on_chunk_committed=on_chunk_committed,
+        )
