@@ -55,21 +55,16 @@ def run_demo(
     model_path = out_dir / "model.joblib"
     clf = _ensure_model(model_path, seed=seed)
 
-    calls_path = out_dir / f"demo_{n}.jsonl"
     calls = generate_dataset(n=n, split="heldout", seed=seed)
-    calls_path.write_text(
-        "\n".join(json.dumps(c.model_dump(mode="json"), ensure_ascii=True) for c in calls) + "\n",
-        encoding="utf-8",
-    )
 
     db_path = out_dir / "voiceguard.db"
     if db_path.exists():
         db_path.unlink()
 
     pipeline = AuditPipeline(db_path=db_path, seed=seed, model_path=model_path)
-    result = pipeline.run_jsonl(calls_path, workers=use_workers)
+    result = pipeline.run_records(calls, workers=use_workers)
     gt = {c.call_id: c.ground_truth for c in calls}
-    cal = clf.calibration_report(calls[:2000])
+    cal = clf.calibration_report(calls[:1000])
     metrics = compute_metrics(
         result.verdicts,
         ground_truth=gt,

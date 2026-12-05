@@ -88,6 +88,8 @@ class Verdict(BaseModel):
 
 def fallback_call_id(raw: Any) -> str:
     """Compute a deterministic call_id for valid or malformed raw records."""
+    if isinstance(raw, Call):
+        return raw.call_id
     parsed = raw
     if isinstance(raw, str):
         try:
