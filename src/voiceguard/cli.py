@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from voiceguard.classifier import SemanticViolationClassifier
-from voiceguard.generator import generate_dataset, write_calls_jsonl
+from voiceguard.generator import Split, generate_dataset, write_calls_jsonl
 from voiceguard.metrics import compute_metrics, environment_info, format_metrics_table
 from voiceguard.models import Verdict
 from voiceguard.pipeline import AuditPipeline
@@ -53,8 +53,9 @@ def run_demo(
     n: int = 20000,
     workers: int | None = None,
     seed: int = 42,
+    split: Split = "heldout",
 ) -> dict[str, Any]:
-    """Train/load model, generate 20k heldout calls, audit, print metrics, write output/report.html."""
+    """Train/load model, generate synthetic calls for split, audit, print metrics, write report.html."""
     t0 = time.monotonic()
     out_dir.mkdir(parents=True, exist_ok=True)
     use_workers = workers if workers is not None else min(4, os.cpu_count() or 2)
@@ -62,7 +63,7 @@ def run_demo(
     model_path = out_dir / "model.joblib"
     clf = _ensure_model(model_path, seed=seed)
 
-    calls = generate_dataset(n=n, split="heldout", seed=seed)
+    calls = generate_dataset(n=n, split=split, seed=seed)
 
     db_path = out_dir / "voiceguard.db"
     _remove_sqlite_files(db_path)
@@ -79,6 +80,7 @@ def run_demo(
         workers=use_workers,
         calibration=cal,
     )
+    metrics["split"] = split
     metrics["total_demo_wall_s"] = round(time.monotonic() - t0, 3)
 
     (out_dir / "verdicts.jsonl").write_text(
@@ -145,18 +147,22 @@ def main(argv: list[str] | None = None) -> int:
     p_gen = sub.add_parser("generate", help="Generate seeded synthetic calls JSONL")
     p_gen.add_argument("--n", type=int, default=500)
     p_gen.add_argument("--seed", type=int, default=42)
-    p_gen.add_argument("--split", choices=("train", "heldout"), default="heldout")
+    p_gen.add_argument("--split", choices=("train", "heldout", "blind"), default="heldout")
     p_gen.add_argument("--violation-rate", type=float, default=0.15)
     p_gen.add_argument("--out", default="data/sample/sample_calls.jsonl")
 
     p_demo = sub.add_parser("demo", help="Run offline end-to-end 20k demo + HTML report")
     p_demo.add_argument("--n", type=int, default=20000)
+    p_demo.add_argument("--split", choices=("train", "heldout", "blind"), default="heldout")
     p_demo.add_argument("--out-dir", default="output")
     p_demo.add_argument("--workers", type=int, default=None)
     p_demo.add_argument("--seed", type=int, default=42)
 
-    p_audit = sub.add_parser("audit", help="Audit an input JSONL file")
-    p_audit.add_argument("--in", "--input", dest="input", required=True)
+    p_audit = sub.add_parser("audit", help="Audit an input JSONL file or synthetic split")
+    p_audit.add_argument("--in", "--input", dest="input", required=False, default=None)
+    p_audit.add_argument("--split", choices=("train", "heldout", "blind"), default=None)
+    p_audit.add_argument("--n", type=int, default=20000)
+    p_audit.add_argument("--violation-rate", type=float, default=0.15)
     p_audit.add_argument("--db", default="output/voiceguard.db")
     p_audit.add_argument("--out", default="output/verdicts.jsonl")
     p_audit.add_argument("--report", default="output/report.html")
@@ -194,18 +200,31 @@ def main(argv: list[str] | None = None) -> int:
             n=args.n,
             workers=args.workers,
             seed=args.seed,
+            split=args.split,
         )
-        print("VoiceGuard demo OK")
+        print(f"VoiceGuard demo OK (split={args.split})")
         print(format_metrics_table(metrics))
         print(f"Total demo wall time: {metrics['total_demo_wall_s']}s")
         print(f"Report written: {Path(args.out_dir) / 'report.html'}")
         return 0
 
     if args.cmd == "audit":
-        in_path = Path(args.input)
+        if not args.input and not args.split:
+            parser.error("audit requires --in or --split")
         pipeline = AuditPipeline(db_path=args.db, seed=args.seed)
-        res = pipeline.run_jsonl(in_path, workers=args.workers)
-        gt = _load_ground_truth(in_path)
+        if args.input:
+            in_path = Path(args.input)
+            res = pipeline.run_jsonl(in_path, workers=args.workers)
+            gt = _load_ground_truth(in_path)
+        else:
+            calls = generate_dataset(
+                n=args.n,
+                split=args.split,
+                seed=args.seed,
+                violation_rate=args.violation_rate,
+            )
+            res = pipeline.run_records(calls, workers=args.workers)
+            gt = {c.call_id: c.ground_truth for c in calls}
         metrics = compute_metrics(
             res.verdicts,
             ground_truth=gt or None,

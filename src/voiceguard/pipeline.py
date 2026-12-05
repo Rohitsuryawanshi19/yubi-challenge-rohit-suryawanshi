@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import multiprocessing as mp
+import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -30,6 +31,9 @@ def _init_worker(
 ) -> None:
     """Initialize deterministic Tier 1/2 state once per pure worker process."""
     global _WORKER_SEED, _WORKER_POLICY_PATH, _WORKER_JUDGE_SAMPLE_RATE, _WORKER_MODEL_PATH, _WORKER_CLF
+    # Prevent OpenMP/BLAS thread oversubscription across concurrent pool processes.
+    for var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ.setdefault(var, "1")
     _WORKER_SEED = seed
     _WORKER_POLICY_PATH = policy_path
     _WORKER_JUDGE_SAMPLE_RATE = judge_sample_rate
@@ -44,8 +48,10 @@ def _init_worker(
         _WORKER_CLF = get_classifier(seed=seed)
 
 
-def _eval_batch_worker(batch: list[tuple[int, Any]]) -> list[tuple[int, str, str, str | None, float]]:
-    """Pure worker batch evaluation returning (idx, canonical_json, status, max_sev, latency_ms)."""
+def _eval_batch_worker(batch: list[tuple[int, Any]]) -> list[tuple[int, str, str, str | None, str, float]]:
+    """Pure worker batch evaluation returning compact serialized rows:
+    (idx, call_id, status, max_sev, canonical_json, latency_ms).
+    """
     t0 = time.monotonic()
     raws = [raw for _, raw in batch]
     try:
@@ -59,7 +65,7 @@ def _eval_batch_worker(batch: list[tuple[int, Any]]) -> list[tuple[int, str, str
         batch_ms = (time.monotonic() - t0) * 1000.0
         per_call_ms = batch_ms / max(1, len(batch))
         return [
-            (idx, v.to_canonical_json(), v.status, v.max_severity(), per_call_ms)
+            (idx, v.call_id, v.status, v.max_severity(), v.to_canonical_json(), per_call_ms)
             for (idx, _), v in zip(batch, verdicts)
         ]
     except Exception as exc:
@@ -74,7 +80,7 @@ def _eval_batch_worker(batch: list[tuple[int, Any]]) -> list[tuple[int, str, str
                 redacted_turns=[],
                 review_reason=f"worker_error:{type(exc).__name__}",
             )
-            out.append((idx, v.to_canonical_json(), v.status, None, per_call_ms))
+            out.append((idx, v.call_id, v.status, None, v.to_canonical_json(), per_call_ms))
         return out
 
 
@@ -218,45 +224,63 @@ class AuditPipeline:
                 pending.append((idx, raw))
 
         newly_processed = 0
-        newly_map: dict[str, tuple[Verdict, float]] = {}
+        newly_raw: dict[str, tuple[str, str | None, float]] = {}
 
         if pending:
             if workers > 1:
                 ctx = mp.get_context()
-                sub_size = 250
-                with ctx.Pool(
+                sub_size = min(chunk_size, max(8, min(250, (len(pending) + workers * 4 - 1) // (workers * 4))))
+                with self._connect() as conn, ctx.Pool(
                     processes=workers,
                     initializer=_init_worker,
                     initargs=(self.seed, self.policy_path, judge_sample_rate, self.model_path),
                 ) as pool:
-                    for chunk_idx, chunk in enumerate(_iter_chunks(pending, chunk_size)):
-                        sub_batches = list(_iter_chunks(chunk, sub_size))
-                        nested = pool.map(_eval_batch_worker, sub_batches)
-                        flat = [row for sub in nested for row in sub]
-                        self._commit_chunk(flat, newly_map)
-                        newly_processed += len(flat)
+                    buf: list[tuple[int, str, str, str | None, str, float]] = []
+                    chunk_idx = 0
+                    for sub_res in pool.imap_unordered(
+                        _eval_batch_worker,
+                        _iter_chunks(pending, sub_size),
+                        chunksize=1,
+                    ):
+                        buf.extend(sub_res)
+                        if len(buf) >= chunk_size:
+                            self._commit_chunk_conn(conn, buf, newly_raw)
+                            newly_processed += len(buf)
+                            buf.clear()
+                            if on_chunk_committed:
+                                on_chunk_committed(chunk_idx)
+                            chunk_idx += 1
+                    if buf:
+                        self._commit_chunk_conn(conn, buf, newly_raw)
+                        newly_processed += len(buf)
+                        buf.clear()
                         if on_chunk_committed:
                             on_chunk_committed(chunk_idx)
             else:
                 _init_worker(self.seed, self.policy_path, judge_sample_rate, self.model_path)
-                for chunk_idx, chunk in enumerate(_iter_chunks(pending, chunk_size)):
-                    flat = _eval_batch_worker(chunk)
-                    self._commit_chunk(flat, newly_map)
-                    newly_processed += len(flat)
-                    if on_chunk_committed:
-                        on_chunk_committed(chunk_idx)
-
-        merged_map: dict[str, tuple[Verdict, float]] = dict(existing)
-        merged_map.update(newly_map)
+                with self._connect() as conn:
+                    for chunk_idx, chunk in enumerate(_iter_chunks(pending, chunk_size)):
+                        flat = _eval_batch_worker(chunk)
+                        self._commit_chunk_conn(conn, flat, newly_raw)
+                        newly_processed += len(flat)
+                        if on_chunk_committed:
+                            on_chunk_committed(chunk_idx)
 
         all_verdicts: list[Verdict] = []
         all_latencies: list[float] = []
         for _, key, _ in deduped:
-            v, lat = merged_map[key]
-            if sample_rate < 1.0 and v.max_severity() != "CRITICAL":
-                bucket = int(hashlib.sha256(v.call_id.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+            if key in existing:
+                v, lat = existing[key]
+                max_sev = v.max_severity()
+            else:
+                vjson, max_sev, lat = newly_raw[key]
+                v = None
+            if sample_rate < 1.0 and max_sev != "CRITICAL":
+                bucket = int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
                 if bucket > sample_rate:
                     continue
+            if v is None:
+                v = Verdict.model_validate_json(vjson)
             all_verdicts.append(v)
             all_latencies.append(lat)
 
@@ -294,28 +318,27 @@ class AuditPipeline:
             newly_processed_count=newly_processed,
         )
 
-    def _commit_chunk(
+    def _commit_chunk_conn(
         self,
-        raw_results: list[tuple[int, str, str, str | None, float]],
-        newly_map: dict[str, tuple[Verdict, float]],
+        conn: sqlite3.Connection,
+        raw_results: list[tuple[int, str, str, str | None, str, float]],
+        newly_raw: dict[str, tuple[str, str | None, float]],
     ) -> None:
         raw_results.sort(key=lambda r: r[0])
         now_iso = _utc_now_iso()
         rows = []
-        for idx, vjson, status, max_sev, lat_ms in raw_results:
-            v = Verdict.model_validate_json(vjson)
-            newly_map[v.call_id] = (v, lat_ms)
-            rows.append((v.call_id, status, vjson, now_iso, idx, max_sev, lat_ms))
-        with self._connect() as conn:
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO verdicts (
-                    call_id, status, verdict_json, processed_at, input_order, max_severity, latency_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows,
-            )
-            conn.commit()
+        for idx, cid, status, max_sev, vjson, lat_ms in raw_results:
+            newly_raw[cid] = (vjson, max_sev, lat_ms)
+            rows.append((cid, status, vjson, now_iso, idx, max_sev, lat_ms))
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO verdicts (
+                call_id, status, verdict_json, processed_at, input_order, max_severity, latency_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        conn.commit()
 
     def run_jsonl(
         self,

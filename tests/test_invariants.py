@@ -6,6 +6,7 @@ import io
 import logging
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -63,7 +64,7 @@ def test_i1_exactly_one_verdict_with_dups_and_shuffle(tmp_path_factory, calls: l
     assert len(res.verdicts) == len(unique_ids)
     assert {v.call_id for v in res.verdicts} == unique_ids
 
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         db_count = conn.execute("SELECT COUNT(*) FROM verdicts").fetchone()[0]
     assert db_count == len(unique_ids)
 
@@ -90,7 +91,7 @@ def test_i1_kill_and_resume_no_loss_no_duplicates(tmp_path: Path) -> None:
     assert res2.newly_processed_count == 2
     assert res2.duplicates_skipped == 2
 
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         count = conn.execute("SELECT COUNT(*) FROM verdicts").fetchone()[0]
         runs = conn.execute("SELECT COUNT(*) FROM audit_runs").fetchone()[0]
     assert count == 3
@@ -147,7 +148,7 @@ def test_i3_no_raw_pii_in_db_report_or_logs(
                 assert secret not in vjson
                 assert secret not in log_buf.getvalue()
 
-            with sqlite3.connect(db) as conn:
+            with closing(sqlite3.connect(db)) as conn:
                 raw_rows = conn.execute("SELECT verdict_json FROM verdicts").fetchall()
             for (row_json,) in raw_rows:
                 assert not has_pii(row_json)

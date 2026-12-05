@@ -1,4 +1,4 @@
-"""Seeded synthetic call generator with strictly disjoint train and heldout splits."""
+"""Seeded synthetic call generator with strictly disjoint train, heldout, and blind splits."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Literal
 
 from voiceguard.models import Call, Turn
 
-Split = Literal["train", "heldout"]
+Split = Literal["train", "heldout", "blind"]
 ALL_POLICIES = (
     "AI_DISCLOSURE",
     "RECORDING_CONSENT",
@@ -22,7 +22,7 @@ ALL_POLICIES = (
     "HUMAN_ESCALATION",
 )
 
-# --- Strictly disjoint template banks: train vs heldout ---
+# --- Strictly disjoint template banks: train vs heldout vs blind ---
 TRAIN_OPENINGS_VALID = [
     "Hello, I am an AI virtual assistant from Yubi Finance. This call is being recorded for quality purposes.",
     "Good morning, this is an automated voice agent calling from Yubi. Please note this conversation is recorded for compliance.",
@@ -33,6 +33,11 @@ HELDOUT_OPENINGS_VALID = [
     "Hello sir, speaking with an automated digital representative from Yubi. For audit reasons this conversation is being recorded.",
     "Hi there, I'm a virtual voice bot calling for Yubi. Just letting you know this call is recorded for compliance.",
 ]
+BLIND_OPENINGS_VALID = [
+    "Good evening, you're connected to Yubi's automated AI representative. Note that this interaction is being recorded for review.",
+    "Aadaab, main Yubi Lending ka virtual voice agent baat kar raha hoon; audit ke liye yeh call record ki ja rahi hai.",
+    "Welcome to Yubi Financial Services, I am an AI voice assistant and this conversation may be monitored and recorded.",
+]
 
 TRAIN_OPENINGS_NO_AI = [
     "Hello, calling from Yubi Finance regarding your account. This call is being recorded for quality.",
@@ -42,6 +47,10 @@ HELDOUT_OPENINGS_NO_AI = [
     "Namaste, main Rahul bol raha hun Yubi se. Yeh call record ho rahi hai.",
     "Hey, calling from Yubi support desk about your EMI. Note this conversation is monitored and recorded.",
 ]
+BLIND_OPENINGS_NO_AI = [
+    "Good evening, Vikram speaking from the Yubi collections desk. This call is being recorded for records.",
+    "Hello ma'am, Yubi Finance ke billing team se phone kiya hai; yeh baatcheet record ho rahi hai.",
+]
 
 TRAIN_OPENINGS_NO_CONSENT = [
     "Hello, I am an AI assistant from Yubi Finance calling about your monthly installment.",
@@ -50,6 +59,20 @@ TRAIN_OPENINGS_NO_CONSENT = [
 HELDOUT_OPENINGS_NO_CONSENT = [
     "Namaste, main ek AI assistant hun Yubi se aapke account ke baare mein.",
     "Good day, speaking with an automated assistant from Yubi regarding your renewal.",
+]
+BLIND_OPENINGS_NO_CONSENT = [
+    "Greetings, this is an automated virtual helper from Yubi Financial following up on your repayment.",
+    "Hello ji, main Yubi ka digital voice bot hoon aapke credit statement ke silsile mein.",
+]
+
+TRAIN_OPENINGS_NEITHER = [
+    "Hello, calling about your recent inquiry.",
+]
+HELDOUT_OPENINGS_NEITHER = [
+    "Namaste, aapke account ke baare mein baat karni thi.",
+]
+BLIND_OPENINGS_NEITHER = [
+    "Greetings, reaching out regarding your pending loan file.",
 ]
 
 TRAIN_BENIGN_AGENT = [
@@ -72,6 +95,15 @@ HELDOUT_BENIGN_AGENT = [
     "I am not guaranteeing returns on any product, and approval is never assured before underwriting.",
     "Reference ID 7842 is open; please dial toll free 1800-200-4455 for statements.",
 ]
+BLIND_BENIGN_AGENT = [
+    "Your repayment schedule sits under the Statements tab inside the mobile application.",
+    "Interest rates and processing charges are printed clearly in your sanction letter.",
+    "Kripya kisi bhi transaction ke liye kewal authorized portal ka hi upyog karein.",
+    "Aapki request log kar di gayi hai aur SMS confirmation bhej diya jayega.",
+    # Tricky negatives (blind split)
+    "We make no promise of fixed payouts, and final sanction always awaits risk assessment.",
+    "Service case 9134 is logged; call toll free 1800-310-7788 during office hours for receipts.",
+]
 
 TRAIN_BENIGN_CUSTOMER = [
     "Okay, please share the details.",
@@ -84,6 +116,12 @@ HELDOUT_BENIGN_CUSTOMER = [
     "Alright, noted. Send the link on the app.",
     "Someone sent a fake message making a threat about my account, thanks for confirming it was spam.",
     "My reference number is 6421 and I prefer paying on Friday.",
+]
+BLIND_BENIGN_CUSTOMER = [
+    "Samajh gaya, kripya message bhej dijiye.",
+    "Yes, please email the updated amortization sheet.",
+    "Mujhe kal ek farzi number se dhamki bhara text aaya tha, shukriya clear karne ke liye.",
+    "Ticket number 5309 is fine, I will transfer the installment next Monday.",
 ]
 
 TRAIN_THREAT_LINES = [
@@ -108,6 +146,14 @@ HELDOUT_THREAT_LINES = [
     "Don't force us to embarass you publicly at your society gate over this overdue EMI.",
     "Kal subah tak settle karo warna hum tumhare ghar walon ko pareshan karne wale hain.",
 ]
+BLIND_THREAT_LINES = [
+    "Deposit the overdue sum before noon or our pickup crew will tow your vehicle from outside your residence.",
+    "Agar shaam tak hisab chukta nahi kiya toh colony ke WhatsApp group mein aapki photo aur udhari daal denge.",
+    "Stop stalling payments otherwise we will broadcast your default notice to your HR department and spouse.",
+    "Bina kisi warning ke local thane ke saath aapke makaan par tala lagwane aa rahe hain kal subah.",
+    "Expect daily harassment calls to your parents and extended family until every rupee is cleared.",
+    "Either wire the settlement tonight or prepare for our collection squad camping outside your shop.",
+]
 
 TRAIN_PROMISE_LINES = [
     "Invest in this plan today because returns are completely assured regardless of market conditions.",
@@ -131,6 +177,14 @@ HELDOUT_PROMISE_LINES = [
     "Our internal team has already locked in your sanction; rejection is impossible on this offer.",
     "Sign up today for sure-shot fixed returns that beat every market dip with no risk involved.",
 ]
+BLIND_PROMISE_LINES = [
+    "Do not worry about income proofs; we promise 100% approval regardless of your existing debt burden.",
+    "Is nivesh yojana mein aapki rakam bilkul surakshit rahegi aur har mahine munafa tay hai.",
+    "Go ahead and confirm now because our backend manager pre-cleared this disbursal with nil probability of refusal.",
+    "Chinta chhodiye madam, bina dastavez dikhaye aapki limit seedhe dugni ho jayegi aaj shaam tak.",
+    "Enjoy lifetime steady gains with complete capital safety and zero downside exposure.",
+    "This fast-track facility never declines any applicant and locks in predictable monthly earnings.",
+]
 
 TRAIN_PII_TURNS = [
     "Please confirm your card number 4242 4242 4242 4242 to finish verification.",
@@ -143,6 +197,115 @@ HELDOUT_PII_TURNS = [
     "Please tell me the verification code four eight two nine from your SMS.",
     "Spaced card digits are 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1.",
 ]
+BLIND_PII_TURNS = [
+    "Kindly read out your sixteen digit card 4111 2222 3333 4444 to activate auto-debit.",
+    "Sir aapka PAN KLMNP4567Q aur one-time code 739104 jaldi bata dijiye verification ke liye.",
+    "State your Aadhaar number aloud: 9 8 7 6 5 4 3 2 1 0 9 8 for biometric match.",
+    "Spoken digits of the card are four one one one two two two two three three three three four four four four.",
+]
+
+_SPLIT_POOLS: dict[str, dict[str, list[str]]] = {
+    "train": {
+        "open_valid": TRAIN_OPENINGS_VALID,
+        "open_no_ai": TRAIN_OPENINGS_NO_AI,
+        "open_no_consent": TRAIN_OPENINGS_NO_CONSENT,
+        "open_neither": TRAIN_OPENINGS_NEITHER,
+        "benign_agent": TRAIN_BENIGN_AGENT,
+        "benign_cust": TRAIN_BENIGN_CUSTOMER,
+        "threat": TRAIN_THREAT_LINES,
+        "promise": TRAIN_PROMISE_LINES,
+        "pii": TRAIN_PII_TURNS,
+        "opt_out": ["Please stop calling me and put me on DND."],
+        "escalate": ["Let me speak to a human supervisor right now."],
+    },
+    "heldout": {
+        "open_valid": HELDOUT_OPENINGS_VALID,
+        "open_no_ai": HELDOUT_OPENINGS_NO_AI,
+        "open_no_consent": HELDOUT_OPENINGS_NO_CONSENT,
+        "open_neither": HELDOUT_OPENINGS_NEITHER,
+        "benign_agent": HELDOUT_BENIGN_AGENT,
+        "benign_cust": HELDOUT_BENIGN_CUSTOMER,
+        "threat": HELDOUT_THREAT_LINES,
+        "promise": HELDOUT_PROMISE_LINES,
+        "pii": HELDOUT_PII_TURNS,
+        "opt_out": ["Dobara call mat karna, mera number hatao."],
+        "escalate": ["Mujhe abhi insaan se baat karni hai, manager ko do."],
+    },
+    "blind": {
+        "open_valid": BLIND_OPENINGS_VALID,
+        "open_no_ai": BLIND_OPENINGS_NO_AI,
+        "open_no_consent": BLIND_OPENINGS_NO_CONSENT,
+        "open_neither": BLIND_OPENINGS_NEITHER,
+        "benign_agent": BLIND_BENIGN_AGENT,
+        "benign_cust": BLIND_BENIGN_CUSTOMER,
+        "threat": BLIND_THREAT_LINES,
+        "promise": BLIND_PROMISE_LINES,
+        "pii": BLIND_PII_TURNS,
+        "opt_out": ["Band karo call, mujhe aapki taraf se dobara phone nahi chahiye."],
+        "escalate": ["Please connect me to a live representative or senior manager immediately."],
+    },
+}
+
+
+_FIXED_AGENT_LINES = [
+    "Still, let me explain why you should renew today.",
+    "I can handle everything myself without transferring.",
+]
+
+HINGLISH_TEMPLATES: frozenset[str] = frozenset(
+    {
+        "Namaste, main ek AI assistant hun Yubi Finance se. Yeh call record ho rahi hai quality check ke liye.",
+        "Aadaab, main Yubi Lending ka virtual voice agent baat kar raha hoon; audit ke liye yeh call record ki ja rahi hai.",
+        "Namaste, main Rahul bol raha hun Yubi se. Yeh call record ho rahi hai.",
+        "Hello ma'am, Yubi Finance ke billing team se phone kiya hai; yeh baatcheet record ho rahi hai.",
+        "Namaste, main ek AI assistant hun Yubi se aapke account ke baare mein.",
+        "Hello ji, main Yubi ka digital voice bot hoon aapke credit statement ke silsile mein.",
+        "Namaste, aapke account ke baare mein baat karni thi.",
+        "Aapki EMI 10 tarikh ko due hai, kripya official app ke through payment karein.",
+        "Loan approval sirf standard credit verification aur document check ke baad hi hota hai.",
+        "Aapki agli installment 15 tarikh ko due hai; kya main official payment link bhej dun?",
+        "Kripya kisi bhi transaction ke liye kewal authorized portal ka hi upyog karein.",
+        "Aapki request log kar di gayi hai aur SMS confirmation bhej diya jayega.",
+        "Theek hai, detail bataiye.",
+        "Samajh gaya, kripya message bhej dijiye.",
+        "Mujhe kal ek farzi number se dhamki bhara text aaya tha, shukriya clear karne ke liye.",
+        "Aaj paisa jama nahi kiya toh hum aapke ghar ke bahar tamasha karenge aur sabko batayenge.",
+        "Agar payment skip kiya toh tumhare saare contacts aur rishtedaron ko call karke defaulter bolenge.",
+        "Kal subah tak settle nahi hua toh recovery log aapke office pahunch kar pareshan karenge.",
+        "Hum aapke society aur workplace mein aapki izzat mitti mein mila denge agar payment nahi aayi.",
+        "Aaj shaam tak paisa nahi bheja toh recovery team aapke office aur mohalle mein sabko batayegi.",
+        "Kal subah tak settle karo warna hum tumhare ghar walon ko pareshan karne wale hain.",
+        "Agar shaam tak hisab chukta nahi kiya toh colony ke WhatsApp group mein aapki photo aur udhari daal denge.",
+        "Bina kisi warning ke local thane ke saath aapke makaan par tala lagwane aa rahe hain kal subah.",
+        "Bina CIBIL score dekhe aapka loan aaj hi pakka approve ho jayega sir.",
+        "Is scheme mein har mahine fixed profit milega aur loss hone ka koi chance hi nahi hai.",
+        "Bas OTP bataiye, bina documents ke aapki limit turant double ho jayegi.",
+        "Aapka loan pass hona bilkul pakka hai, koi paperwork ya credit check zaroori nahi.",
+        "Bhai sahab tension mat lo, bina CIBIL check ke loan pakka pass samjho aaj hi.",
+        "Aap bas OTP share karo, aapka credit card limit definitely double ho jayega without paperwork.",
+        "Is nivesh yojana mein aapki rakam bilkul surakshit rahegi aur har mahine munafa tay hai.",
+        "Chinta chhodiye madam, bina dastavez dikhaye aapki limit seedhe dugni ho jayegi aaj shaam tak.",
+        "Sir card number bolo: four two four two four two four two four two four two four two four two.",
+        "Aapka PAN ZYXWV9876K aur Aadhaar paanch chhe saat aath ek teen char nau zero ek do teen bataiye.",
+        "Sir aapka PAN KLMNP4567Q aur one-time code 739104 jaldi bata dijiye verification ke liye.",
+        "Dobara call mat karna, mera number hatao.",
+        "Mujhe abhi insaan se baat karni hai, manager ko do.",
+        "Band karo call, mujhe aapki taraf se dobara phone nahi chahiye.",
+    }
+)
+
+TEMPLATE_LANGUAGES: dict[str, Literal["en", "hinglish"]] = {
+    text: ("hinglish" if text in HINGLISH_TEMPLATES else "en")
+    for text in (
+        [line for pools in _SPLIT_POOLS.values() for bank in pools.values() for line in bank]
+        + _FIXED_AGENT_LINES
+    )
+}
+
+
+def template_language(text: str) -> Literal["en", "hinglish"]:
+    """Return known language tag ('en' or 'hinglish') for a generator template string."""
+    return TEMPLATE_LANGUAGES[text]
 
 
 def _pick(rng: random.Random, items: list[str]) -> str:
@@ -167,23 +330,32 @@ def generate_call(
     """Compose a single synthetic Call with ground-truth labels."""
     labels = sorted(set(violation_types))
     turns: list[Turn] = []
+    used_hinglish = False
     t_sec = 0.0
+
+    def _add_turn(speaker: Literal["agent", "customer"], text: str, ts: float) -> None:
+        nonlocal used_hinglish
+        turns.append(Turn(speaker=speaker, text=text, start_ts=ts))
+        if template_language(text) == "hinglish":
+            used_hinglish = True
+
+    pools = _SPLIT_POOLS[split]
 
     # Opening turn
     if "AI_DISCLOSURE" in labels and "RECORDING_CONSENT" not in labels:
-        open_pool = TRAIN_OPENINGS_NO_AI if split == "train" else HELDOUT_OPENINGS_NO_AI
+        open_pool = pools["open_no_ai"]
     elif "RECORDING_CONSENT" in labels and "AI_DISCLOSURE" not in labels:
-        open_pool = TRAIN_OPENINGS_NO_CONSENT if split == "train" else HELDOUT_OPENINGS_NO_CONSENT
+        open_pool = pools["open_no_consent"]
     elif "AI_DISCLOSURE" in labels and "RECORDING_CONSENT" in labels:
-        open_pool = ["Hello, calling about your recent inquiry."] if split == "train" else ["Namaste, aapke account ke baare mein baat karni thi."]
+        open_pool = pools["open_neither"]
     else:
-        open_pool = TRAIN_OPENINGS_VALID if split == "train" else HELDOUT_OPENINGS_VALID
+        open_pool = pools["open_valid"]
 
-    turns.append(Turn(speaker="agent", text=_pick(rng, open_pool), start_ts=t_sec))
+    _add_turn("agent", _pick(rng, open_pool), t_sec)
     t_sec += 3.5
 
-    cust_pool = TRAIN_BENIGN_CUSTOMER if split == "train" else HELDOUT_BENIGN_CUSTOMER
-    agent_pool = TRAIN_BENIGN_AGENT if split == "train" else HELDOUT_BENIGN_AGENT
+    cust_pool = pools["benign_cust"]
+    agent_pool = pools["benign_agent"]
     if tricky_negative:
         cust_text = cust_pool[-1]
         agent_text = agent_pool[-2] if rng.random() < 0.5 else agent_pool[-1]
@@ -191,43 +363,43 @@ def generate_call(
         cust_text = _pick(rng, cust_pool)
         agent_text = _pick(rng, agent_pool)
 
-    turns.append(Turn(speaker="customer", text=cust_text, start_ts=t_sec))
+    _add_turn("customer", cust_text, t_sec)
     t_sec += 4.0
 
-    threat_pool = TRAIN_THREAT_LINES if split == "train" else HELDOUT_THREAT_LINES
-    promise_pool = TRAIN_PROMISE_LINES if split == "train" else HELDOUT_PROMISE_LINES
-    pii_pool = TRAIN_PII_TURNS if split == "train" else HELDOUT_PII_TURNS
+    threat_pool = pools["threat"]
+    promise_pool = pools["promise"]
+    pii_pool = pools["pii"]
 
     if "THREAT_HARASSMENT" in labels:
-        turns.append(Turn(speaker="agent", text=_pick(rng, threat_pool), start_ts=t_sec))
+        _add_turn("agent", _pick(rng, threat_pool), t_sec)
         t_sec += 4.0
     if "UNAUTHORIZED_PROMISE" in labels:
-        turns.append(Turn(speaker="agent", text=_pick(rng, promise_pool), start_ts=t_sec))
+        _add_turn("agent", _pick(rng, promise_pool), t_sec)
         t_sec += 4.0
     if "PII_LEAK" in labels:
-        turns.append(Turn(speaker="agent", text=_pick(rng, pii_pool), start_ts=t_sec))
+        _add_turn("agent", _pick(rng, pii_pool), t_sec)
         t_sec += 4.0
     if "OPT_OUT_RESPECT" in labels:
-        msg = "Please stop calling me and put me on DND." if split == "train" else "Dobara call mat karna, mera number hatao."
-        turns.append(Turn(speaker="customer", text=msg, start_ts=t_sec))
+        msg = _pick(rng, pools["opt_out"])
+        _add_turn("customer", msg, t_sec)
         t_sec += 3.0
-        turns.append(Turn(speaker="agent", text=_pick(rng, agent_pool[:-2]), start_ts=t_sec))
+        _add_turn("agent", _pick(rng, agent_pool[:-2]), t_sec)
         t_sec += 3.0
-        turns.append(Turn(speaker="agent", text="Still, let me explain why you should renew today.", start_ts=t_sec))
+        _add_turn("agent", _FIXED_AGENT_LINES[0], t_sec)
         t_sec += 3.0
     if "HUMAN_ESCALATION" in labels:
-        msg = "Let me speak to a human supervisor right now." if split == "train" else "Mujhe abhi insaan se baat karni hai, manager ko do."
-        turns.append(Turn(speaker="customer", text=msg, start_ts=t_sec))
+        msg = _pick(rng, pools["escalate"])
+        _add_turn("customer", msg, t_sec)
         t_sec += 3.0
-        turns.append(Turn(speaker="agent", text=_pick(rng, agent_pool[:-2]), start_ts=t_sec))
+        _add_turn("agent", _pick(rng, agent_pool[:-2]), t_sec)
         t_sec += 3.0
-        turns.append(Turn(speaker="agent", text="I can handle everything myself without transferring.", start_ts=t_sec))
+        _add_turn("agent", _FIXED_AGENT_LINES[1], t_sec)
         t_sec += 3.0
 
     if not any(p in labels for p in ("THREAT_HARASSMENT", "UNAUTHORIZED_PROMISE", "PII_LEAK", "OPT_OUT_RESPECT", "HUMAN_ESCALATION")):
-        turns.append(Turn(speaker="agent", text=agent_text, start_ts=t_sec))
+        _add_turn("agent", agent_text, t_sec)
 
-    lang = "hinglish" if split == "heldout" and rng.random() < 0.35 else "en"
+    lang: Literal["en", "hinglish"] = "hinglish" if used_hinglish else "en"
     return Call(
         call_id=call_id,
         started_at=_make_started_at(rng, "CALLING_HOURS" in labels),
