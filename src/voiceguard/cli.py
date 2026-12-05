@@ -41,6 +41,13 @@ def _ensure_model(model_path: Path, seed: int) -> SemanticViolationClassifier:
     return clf
 
 
+def _remove_sqlite_files(db_path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists():
+            p.unlink()
+
+
 def run_demo(
     out_dir: Path,
     n: int = 20000,
@@ -58,8 +65,7 @@ def run_demo(
     calls = generate_dataset(n=n, split="heldout", seed=seed)
 
     db_path = out_dir / "voiceguard.db"
-    if db_path.exists():
-        db_path.unlink()
+    _remove_sqlite_files(db_path)
 
     pipeline = AuditPipeline(db_path=db_path, seed=seed, model_path=model_path)
     result = pipeline.run_records(calls, workers=use_workers)
@@ -102,8 +108,7 @@ def run_bench(
     runs: dict[str, Any] = {}
     for w in sorted({1, use_workers}):
         db_path = out_dir / f"bench_w{w}.db"
-        if db_path.exists():
-            db_path.unlink()
+        _remove_sqlite_files(db_path)
         pipeline = AuditPipeline(db_path=db_path, seed=seed, model_path=model_path)
         res = pipeline.run_jsonl(bench_jsonl, workers=w, chunk_size=2000)
         m = compute_metrics(

@@ -6,10 +6,11 @@ import hashlib
 import multiprocessing as mp
 import sqlite3
 import time
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from voiceguard.models import Verdict, fallback_call_id
 from voiceguard.router import route_batch
@@ -114,46 +115,63 @@ class AuditPipeline:
         self.seed = seed
         self.policy_path = str(policy_path) if policy_path else None
         self.model_path = str(model_path) if model_path else None
+        self._journal_mode = "WAL"
         self._ensure_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        return conn
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(self.db_path, timeout=30.0)) as conn:
+            try:
+                conn.execute(f"PRAGMA journal_mode={self._journal_mode};")
+            except sqlite3.OperationalError:
+                self._journal_mode = "DELETE"
+                conn.execute("PRAGMA journal_mode=DELETE;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            with conn:
+                yield conn
 
     def _ensure_schema(self) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS verdicts (
-                    call_id TEXT PRIMARY KEY,
-                    status TEXT NOT NULL,
-                    verdict_json TEXT NOT NULL,
-                    processed_at TEXT NOT NULL,
-                    input_order INTEGER NOT NULL,
-                    max_severity TEXT,
-                    latency_ms REAL NOT NULL
-                )
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS audit_runs (
-                    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    started_at TEXT NOT NULL,
-                    finished_at TEXT NOT NULL,
-                    total_input INTEGER NOT NULL,
-                    newly_processed INTEGER NOT NULL,
-                    duplicates_skipped INTEGER NOT NULL,
-                    resumed_skipped INTEGER NOT NULL,
-                    workers INTEGER NOT NULL,
-                    elapsed_s REAL NOT NULL,
-                    throughput_cps REAL NOT NULL
-                )
-                """
-            )
-            conn.commit()
+        for mode in ("WAL", "DELETE"):
+            self._journal_mode = mode
+            try:
+                with self._connect() as conn:
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS verdicts (
+                            call_id TEXT PRIMARY KEY,
+                            status TEXT NOT NULL,
+                            verdict_json TEXT NOT NULL,
+                            processed_at TEXT NOT NULL,
+                            input_order INTEGER NOT NULL,
+                            max_severity TEXT,
+                            latency_ms REAL NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS audit_runs (
+                            run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            started_at TEXT NOT NULL,
+                            finished_at TEXT NOT NULL,
+                            total_input INTEGER NOT NULL,
+                            newly_processed INTEGER NOT NULL,
+                            duplicates_skipped INTEGER NOT NULL,
+                            resumed_skipped INTEGER NOT NULL,
+                            workers INTEGER NOT NULL,
+                            elapsed_s REAL NOT NULL,
+                            throughput_cps REAL NOT NULL
+                        )
+                        """
+                    )
+                return
+            except sqlite3.OperationalError:
+                if mode == "DELETE":
+                    raise
+                for suffix in ("-wal", "-shm"):
+                    p = Path(f"{self.db_path}{suffix}")
+                    if p.exists():
+                        p.unlink()
 
     def _existing_verdicts(self) -> dict[str, tuple[Verdict, float]]:
         with self._connect() as conn:

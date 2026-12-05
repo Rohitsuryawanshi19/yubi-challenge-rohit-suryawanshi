@@ -2,7 +2,7 @@
 Candidate Name: Rohit Kailas Suryawanshi
 Institution & Roll: Vellore Institute of Technology | 23BCE10908
 GitHub link: https://github.com/Rohitsuryawanshi19/yubi-challenge-rohit-suryawanshi
-Target Commit Hash: <SHA_PLACEHOLDER>
+Target Commit Hash: <>
 
 ## 1. Problem Definition
 Autonomous voice agents handle 100,000+ regulated financial calls/day. Every transcript must be audited for compliance breaches (`AI_DISCLOSURE`, `RECORDING_CONSENT`, `PII_LEAK`, `OPT_OUT_RESPECT`, `CALLING_HOURS`, `THREAT_HARASSMENT`, `UNAUTHORIZED_PROMISE`, `HUMAN_ESCALATION`) while enforcing six non-negotiable invariants: exactly-once verdicts (`I1`), determinism (`I2`), zero stored raw PII (`I3`), zero dropped `CRITICAL` calls (`I4`), crash-free handling of malformed/oversized payloads (`I5`), and multiprocess-to-single-process parity (`I6`).
