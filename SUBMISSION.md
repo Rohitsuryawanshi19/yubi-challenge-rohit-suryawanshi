@@ -2,7 +2,7 @@
 Candidate Name: Rohit Kailas Suryawanshi ;
 Institution & Roll: Vellore Institute of Technology | 23BCE10908 ;
 GitHub link: https://github.com/Rohitsuryawanshi19/yubi-challenge-rohit-suryawanshi ;
-Target Commit Hash: 245d5a82f77b22634ed3114e72dff1db87045e41
+Target Commit Hash: 7bdf59a231bf32de59dd4eec0f0d71b702e994b6
 
 ## 1. Problem Definition
 Regulated voice agents at Yubi scale (~1M calls/day) need automated compliance auditing across 9 policies (`AI_DISCLOSURE`, `RECORDING_CONSENT`, `PII_LEAK`, `OPT_OUT_RESPECT`, `CALLING_HOURS`, `THREAT_HARASSMENT`, `UNAUTHORIZED_PROMISE`, `HUMAN_ESCALATION`, `THIRD_PARTY_DISCLOSURE`) plus DPDP Act retention/erasure controls. Six invariants must hold: exactly-once verdicts (`I1`), determinism (`I2`), zero stored raw PII (`I3`), no dropped `CRITICAL` calls (`I4`), crash-free malformed input (`I5`), multiprocess parity (`I6`).
