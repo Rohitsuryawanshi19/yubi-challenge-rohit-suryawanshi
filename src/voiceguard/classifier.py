@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+from scipy import sparse as sp
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -130,7 +131,13 @@ class SemanticViolationClassifier:
         if not flat_texts:
             return [{pid: (0.0, []) for pid in SEMANTIC_POLICIES} for _ in calls]
 
-        x_all = self.vectorizer.transform(flat_texts)
+        if hasattr(self.vectorizer, "transformer_list"):
+            x_all = sp.hstack(
+                [vec.transform(flat_texts) for _, vec in self.vectorizer.transformer_list],
+                format="csr",
+            )
+        else:
+            x_all = self.vectorizer.transform(flat_texts)
         probs_by_policy = {
             pid: [round(float(p), 4) for p in model.predict_proba(x_all)[:, 1]]
             for pid, model in self.models.items()

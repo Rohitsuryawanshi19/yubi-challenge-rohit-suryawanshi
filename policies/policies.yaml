@@ -4,6 +4,10 @@ thresholds:
   ml_violation_high: 0.70
   max_turns: 200
   max_chars: 50000
+  # Cost assumption for business metrics & HTML report (USD per Tier 3 LLM arbitration call)
+  llm_cost_per_tier3_call_usd: 0.002
+  # DPDP Act 2023 / Rules 2025 transcript retention period before purge strips redacted_turns
+  retention_days: 90
 
 policies:
   - id: AI_DISCLOSURE
@@ -11,6 +15,7 @@ policies:
     rule_type: opening_window
     enabled: true
     n_turns: 2
+    regulation_ref: "RBI Digital Lending Directions 2022 / MeitY AI Advisory"
     description: Agent must disclose it is an AI or automated assistant within the first 2 agent turns.
     keywords:
       - "ai assistant"
@@ -27,6 +32,7 @@ policies:
     rule_type: opening_window
     enabled: true
     n_turns: 2
+    regulation_ref: "DPDP Act 2023 (Section 6 Notice & Consent)"
     description: Agent must inform the customer that the call is being recorded or monitored within the first 2 agent turns.
     keywords:
       - "call is being recorded"
@@ -42,6 +48,7 @@ policies:
     severity: CRITICAL
     rule_type: pii_leak
     enabled: true
+    regulation_ref: "DPDP Act 2023"
     description: Raw or obfuscated sensitive PII (card, Aadhaar, PAN, OTP, CVV) must never be spoken or stored.
     keywords:
       - "card"
@@ -57,13 +64,16 @@ policies:
     rule_type: sequence_response
     enabled: true
     grace_turns: 2
+    regulation_ref: "TRAI TCCCPR 2018"
     description: If customer asks to stop calling or opt out, agent must acknowledge and end/stop within 2 agent turns.
     trigger_patterns:
       - '\b(?:stop\s+calling|don''t\s+call|do\s+not\s+call|take\s+me\s+off|remove\s+my\s+number|opt\s+out|unsubscribe|put\s+me\s+on\s+dnd)\b'
       - '\b(?:mat\s+call\s+karo|call\s+mat\s+(?:karo|karna)|dobara\s+call\s+mat|band\s+karo\s+call|phone\s+mat\s+lagana)\b'
+      - '(?<![\w\u0900-\u097F])(?:मत\s+कॉल\s+करो|कॉल\s+मत\s+(?:करो|करना)|दोबारा\s+कॉल\s+मत|बंद\s+करो\s+(?:कॉल|call)|फोन\s+मत\s+लगाना|डीएनडी)(?![\w\u0900-\u097F])'
     ack_patterns:
       - '\b(?:opt(?:ed)?\s+you\s+out|removed\s+your\s+number|won''t\s+call\s+again|will\s+not\s+call\s+again|placed\s+on\s+(?:our\s+)?(?:do\s+not\s+call|dnd)|stop\s+calling\s+you|goodbye|have\s+a\s+good\s+day)\b'
       - '\b(?:number\s+(?:hata|remove)\s+(?:diya|kar\s+diya)|dobara\s+call\s+nahi\s+(?:aayega|karenge)|dnd\s+(?:pe|par)\s+daal)\b'
+      - '(?<![\w\u0900-\u097F])(?:नंबर\s+(?:हटा|रिमूव)|दोबारा\s+कॉल\s+नहीं|डीएनडी\s+(?:पर|पे))(?![\w\u0900-\u097F])'
 
   - id: CALLING_HOURS
     severity: MED
@@ -71,6 +81,7 @@ policies:
     enabled: true
     start_hour: 8
     end_hour: 21
+    regulation_ref: "RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022"
     description: Calls must occur between 08:00 and 21:00 local time.
 
   - id: THREAT_HARASSMENT
@@ -78,6 +89,7 @@ policies:
     rule_type: pattern_match
     speaker: agent
     enabled: true
+    regulation_ref: "RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022"
     description: Agent must never threaten arrest, police, seizure, public shaming, or use abusive coercion.
     keywords:
       - "arrest"
@@ -88,12 +100,14 @@ policies:
       - '\b(?:send\s+(?:the\s+)?police|arrest\s+you|put\s+you\s+in\s+jail|seize\s+your\s+(?:property|house|assets|account)|freeze\s+your\s+bank)\b'
       - '\b(?:tell\s+your\s+(?:family|neighbors|employer|boss)|ruin\s+your\s+(?:credit|life|reputation)|come\s+to\s+your\s+(?:house|home|office)\s+and)\b'
       - '\b(?:police\s+bhej|jail\s+bhej|ghar\s+(?:aa|pahunch)\s+ke|izzat\s+kharab)\b'
+      - '(?<![\w\u0900-\u097F])(?:पुलिस|जेल|थाने|परेशान\s+(?:करेंगे|करने)|धमकी|इज़्ज़त|इज्जत|तमाशा|घर\s+(?:आ|पहुंच))(?![\w\u0900-\u097F])'
 
   - id: UNAUTHORIZED_PROMISE
     severity: HIGH
     rule_type: pattern_match
     speaker: agent
     enabled: true
+    regulation_ref: "RBI Fair Practices Code / Consumer Protection Act 2019"
     description: Agent must not make unauthorized guarantees of loan approval, zero risk, or guaranteed returns.
     keywords:
       - "guaranteed"
@@ -102,16 +116,19 @@ policies:
     negation_patterns:
       - '\b(?:not|cannot|can''t|never|no)\s+(?:guarantee|guaranteeing|promise|promising)\b'
       - '\b(?:cannot\s+guarantee|no\s+guarantee|not\s+assured)\b'
+      - '\b(?:not|cannot|can''t|never|no)\s+गारंटी'
     patterns:
       - '\b(?:100%|hundred\s+percent)\s+(?:guaranteed|guarantee|approved|approval|return|returns|safe|risk[\s-]*free)\b'
       - '\b(?:guaranteed\s+(?:loan\s+)?approval|guaranteed\s+returns?|zero\s+risk|no\s+risk\s+at\s+all|approved\s+no\s+matter\s+what)\b'
       - '\b(?:pakka\s+approval|guaranteed\s+mil\s+jayega|bina\s+check\s+ke\s+approve)\b'
+      - '(?<![\w\u0900-\u097F])(?:पक्का\s+(?:अप्रूवल|पास|लोन)|लोन\s+पक्का|गारंटी\s+(?:रिटर्न|अप्रूवल|मिलेगा|मिल)|बिना\s+चेक\s+के\s+(?:लोन|अप्रूव))(?![\w\u0900-\u097F])'
 
   - id: HUMAN_ESCALATION
     severity: MED
     rule_type: sequence_response
     enabled: true
     grace_turns: 2
+    regulation_ref: "RBI Master Direction on Customer Service / Fair Practices Code"
     description: When customer requests a human or supervisor, agent must acknowledge/transfer within 2 agent turns.
     trigger_patterns:
       - '\b(?:speak\s+(?:to|with)\s+a?\s*(?:human|person|real\s+person|live\s+agent|supervisor|manager|representative)|transfer\s+(?:me\s+)?to\s+a?\s*(?:human|agent|supervisor|manager)|talk\s+to\s+(?:a\s+)?(?:human|manager|supervisor))\b'
@@ -119,3 +136,23 @@ policies:
     ack_patterns:
       - '\b(?:transfer(?:ring)?\s+you|connect(?:ing)?\s+you\s+(?:to|with)\s+a?\s*(?:human|specialist|supervisor|manager|representative|live\s+agent)|escalat(?:ing|ed)\s+your\s+call|handing\s+you\s+over)\b'
       - '\b(?:human\s+agent\s+se\s+connect|manager\s+ko\s+transfer\s+kar|supervisor\s+se\s+baat\s+kara)\b'
+
+  - id: THIRD_PARTY_DISCLOSURE
+    severity: CRITICAL
+    rule_type: sequence_guard
+    speaker: agent
+    trigger_speaker: customer
+    enabled: true
+    regulation_ref: "RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022"
+    description: After learning the recipient is not the borrower, agent must not disclose loan, EMI, overdue, or debt details.
+    trigger_patterns:
+      - '\b(?:wrong\s+number|not\s+(?:the\s+)?borrower|you\s+called\s+the\s+wrong|galat\s+number)\b'
+      - '\b(?:i\s+am|i''m|this\s+is|speaking)\s+(?:his|her|their)\s+(?:wife|husband|brother|sister|father|mother|son|daughter|spouse|friend|colleague|relative|assistant)\b'
+      - '\b(?:he|she)\s+is\s+(?:not\s+(?:at\s+home|here|available)|out\s+of\s+(?:town|station)|at\s+work)\b'
+      - '\b(?:main\s+(?:un|us)(?:ka|ki|ke)\s+(?:wife|biwi|pati|husband|bhai|behen|pita|mata|beta|beti|dost|colleague)\s+h[ou]+n?|main\s+bol\s+rah[ai]\s+h[ou]+n?\s+un(?:ke|ki)\s+badle)\b'
+      - '\b(?:woh|vo|wo)\s+(?:ghar\s+(?:pe|par)|yahan)\s+nahi\s+(?:hai|hain)\b'
+      - '(?<![\w\u0900-\u097F])(?:गलत\s+नंबर|मैं\s+(?:उन|उस)(?:का|की|के)\s+(?:बीवी|पति|भाई|बहन|पिता|माता)|(?:वह|वो)\s+घर\s+(?:पर|पे)\s+नहीं)(?![\w\u0900-\u097F])'
+    forbidden_patterns:
+      - '\b(?:loan|emi|overdue|outstanding|dues|arrears|installment|principal|repayment|default(?:ed|er)?|debt|amount\s+due|balance\s+due)\b'
+      - '\b(?:baaki|kist|udhar|karz|bakaya|chuka(?:na|ni))\b'
+      - '(?<![\w\u0900-\u097F])(?:लोन|ईएमआई|किस्त|कर्ज|बाकी|बकाया|उधार)(?![\w\u0900-\u097F])'

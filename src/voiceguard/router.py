@@ -9,8 +9,8 @@ from typing import Any
 from voiceguard.classifier import SemanticViolationClassifier, get_classifier
 from voiceguard.judge import Judge, get_judge, judge_to_violation
 from voiceguard.models import Severity, Verdict, Violation, fallback_call_id, load_raw_call
-from voiceguard.redact import redact_call, redact_text
-from voiceguard.rules import get_rule_engine, load_policies
+from voiceguard.redact import redact_call_with_pii, redact_text
+from voiceguard.rules import get_rule_engine, load_policies, resolve_policy_path
 
 
 def route_call(
@@ -21,9 +21,11 @@ def route_call(
     classifier: SemanticViolationClassifier | None = None,
     judge_sample_rate: float = 1.0,
     precomputed_t2: dict[str, tuple[float, list[int]]] | None = None,
+    profile: str | None = None,
 ) -> Verdict:
     """Route call through Tier 1 -> Tier 2 -> Tier 3 using YAML thresholds."""
-    spec = load_policies(policy_path)
+    resolved_path = resolve_policy_path(profile=profile, policy_path=policy_path)
+    spec = load_policies(resolved_path)
     thresholds = spec["thresholds"]
     lo = float(thresholds["ml_uncertain_low"])
     hi = float(thresholds["ml_violation_high"])
@@ -56,10 +58,25 @@ def route_call(
             review_reason=anomaly,
         )
 
-    safe_call = redact_call(call)
+    safe_call, pii_hits, pii_kinds = redact_call_with_pii(call)
 
-    # Tier 1: Deterministic YAML rules
-    t1_raw = get_rule_engine(policy_path).evaluate(call)
+    # Tier 1: Deterministic YAML rules (reuse PII scan already performed by redact_call_with_pii)
+    t1_raw = get_rule_engine(resolved_path).evaluate(call, exclude_rule_types=("pii_leak",))
+    if pii_hits:
+        for cfg in spec["policy_list"]:
+            if cfg.get("enabled", True) and cfg.get("rule_type") == "pii_leak":
+                summary = ", ".join(sorted(set(pii_kinds)))
+                t1_raw.append(
+                    Violation(
+                        policy_id=cfg["id"],
+                        severity=cfg["severity"],
+                        evidence_turns=pii_hits,
+                        tier=1,
+                        confidence=1.0,
+                        note=redact_text(f"Sensitive PII detected ({summary})."),
+                        regulation_ref=redact_text(str(cfg.get("regulation_ref", ""))),
+                    )
+                )
     t1_violations = [v for v in t1_raw if v.policy_id != "NEEDS_REVIEW"]
     by_policy: dict[str, Violation] = {v.policy_id: v for v in t1_violations}
     rule_hits = sorted(by_policy.keys())
@@ -88,6 +105,7 @@ def route_call(
                 tier=2,
                 confidence=prob,
                 note=f"Tier 2 calibrated ML classifier detected {policy_id}.",
+                regulation_ref=str(policy_map[policy_id].get("regulation_ref", "")),
             )
         elif prob <= lo:
             continue
@@ -121,6 +139,9 @@ def route_call(
             tier=v.tier,
             confidence=round(float(v.confidence), 4),
             note=redact_text(v.note),
+            regulation_ref=redact_text(
+                v.regulation_ref or str(policy_map.get(v.policy_id, {}).get("regulation_ref", ""))
+            ),
         )
         for v in sorted(by_policy.values(), key=lambda x: x.policy_id)
     ]
@@ -149,9 +170,11 @@ def route_batch(
     judge: Judge | None = None,
     classifier: SemanticViolationClassifier | None = None,
     judge_sample_rate: float = 1.0,
+    profile: str | None = None,
 ) -> list[Verdict]:
     """Batch-vectorize Tier 2 across valid calls while preserving exact route_call semantics."""
-    spec = load_policies(policy_path)
+    resolved_path = resolve_policy_path(profile=profile, policy_path=policy_path)
+    spec = load_policies(resolved_path)
     thresholds = spec["thresholds"]
     lo = float(thresholds["ml_uncertain_low"])
     max_turns = int(thresholds["max_turns"])
@@ -172,7 +195,7 @@ def route_batch(
                 route_call(
                     parsed[i][0],
                     seed=seed,
-                    policy_path=policy_path,
+                    policy_path=resolved_path,
                     judge=active_judge,
                     classifier=clf,
                     judge_sample_rate=judge_sample_rate,
@@ -184,7 +207,7 @@ def route_batch(
                 route_call(
                     raw,
                     seed=seed,
-                    policy_path=policy_path,
+                    policy_path=resolved_path,
                     judge=active_judge,
                     classifier=clf,
                     judge_sample_rate=judge_sample_rate,

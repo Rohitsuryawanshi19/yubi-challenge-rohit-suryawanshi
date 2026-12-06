@@ -9,6 +9,7 @@ from typing import Any
 
 from voiceguard.models import Verdict
 from voiceguard.redact import has_pii, redact_text
+from voiceguard.rules import load_policies, resolve_policy_path
 
 
 def _build_latency_histogram_svg(latencies_ms: list[float]) -> str:
@@ -53,10 +54,15 @@ def write_html_report(
     metrics: dict[str, Any],
     out_path: str | Path,
     latencies_ms: list[float] | None = None,
+    policy_path: str | Path | None = None,
+    profile: str | None = None,
 ) -> Path:
     """Render self-contained static HTML dashboard verified free of raw PII (I3)."""
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    resolved_policy = resolve_policy_path(profile=profile, policy_path=policy_path)
+    policy_map = load_policies(resolved_policy).get("policy_map", {})
+    reg_map = {pid: str(cfg.get("regulation_ref", "")) for pid, cfg in policy_map.items()}
 
     sc = metrics.get("status_counts", {})
     sev = metrics.get("severity_counts", {})
@@ -65,11 +71,16 @@ def write_html_report(
     eval_block = metrics.get("evaluation", {})
     per_policy = eval_block.get("per_policy", {})
     cal = metrics.get("calibration", {})
+    bm = metrics.get("business_metrics", {})
+    bm_counts = bm.get("tier_resolved_counts", {})
+    bm_shares = bm.get("tier_resolved_shares", {})
 
     policy_rows = ""
     for pid, vals in per_policy.items():
+        reg = reg_map.get(pid, "")
         policy_rows += (
             f"<tr><td>{html.escape(pid)}</td>"
+            f"<td>{html.escape(reg or '-')}</td>"
             f"<td>{vals['precision']:.4f}</td>"
             f"<td>{vals['recall']:.4f}</td>"
             f"<td>{vals['f1']:.4f}</td>"
@@ -100,7 +111,11 @@ def write_html_report(
             continue
         if len(drill_items) >= 120:
             break
-        pols = [f"{viol.policy_id} ({viol.severity}, T{viol.tier}, p={viol.confidence:.2f})" for viol in v.violations]
+        pols = []
+        for viol in v.violations:
+            reg = viol.regulation_ref or reg_map.get(viol.policy_id, "")
+            reg_suffix = f"; {reg}" if reg else ""
+            pols.append(f"{viol.policy_id} ({viol.severity}, T{viol.tier}, p={viol.confidence:.2f}{reg_suffix})")
         ev_texts = []
         for viol in v.violations:
             for tidx in viol.evidence_turns[:2]:
@@ -170,7 +185,7 @@ def write_html_report(
     <h1>VoiceGuard — Safety &amp; Invariant Audit Report</h1>
     <button id="themeBtn" type="button">Toggle Light/Dark</button>
   </div>
-  <div class="meta">OS: {html.escape(str(env.get('os', 'n/a')))} | Python {html.escape(str(env.get('python_version', 'n/a')))} | CPUs: {env.get('cpu_count', 'n/a')} | Workers: {env.get('workers', 'n/a')} | Elapsed: {metrics.get('elapsed_s', 0)}s</div>
+  <div class="meta">OS: {html.escape(str(env.get('os', 'n/a')))} | Python {html.escape(str(env.get('python_version', 'n/a')))} | CPUs: {env.get('cpu_count', 'n/a')} | Workers: {env.get('workers', 'n/a')} | Profile: {html.escape(str(metrics.get('profile', profile or 'default')))} | Elapsed: {metrics.get('elapsed_s', 0)}s</div>
   <div class="grid">
     <div class="card"><div class="label">Total Calls</div><div class="val">{metrics.get('total_calls', 0):,}</div></div>
     <div class="card"><div class="label">Clean / Violation / Review</div><div class="val">{sc.get('clean',0):,} / {sc.get('violation',0):,} / {sc.get('needs_review',0):,}</div></div>
@@ -183,7 +198,17 @@ def write_html_report(
     <div class="card"><h2>Severity Distribution</h2>{sev_bars}</div>
     <div class="card"><h2>Per-Call Latency Histogram (ms)</h2>{hist_svg}</div>
   </div>
-  {"<h2>Per-Policy Metrics</h2><table><thead><tr><th>Policy</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th><th>TP / FP / FN / TN</th></tr></thead><tbody>" + policy_rows + "</tbody></table>" if policy_rows else ""}
+  <div class="card" style="margin-bottom:24px;">
+    <h2>Business &amp; Cost Efficiency (Tier Resolution)</h2>
+    <div class="grid" style="margin:10px 0 8px;">
+      <div class="card"><div class="label">Resolved at Tier 1 (Rules)</div><div class="val">{bm_shares.get('tier1', 0.0)*100:.2f}% ({bm_counts.get('tier1', 0):,})</div></div>
+      <div class="card"><div class="label">Resolved at Tier 2 (ML)</div><div class="val">{bm_shares.get('tier2', 0.0)*100:.2f}% ({bm_counts.get('tier2', 0):,})</div></div>
+      <div class="card"><div class="label">Resolved at Tier 3 (Judge)</div><div class="val">{bm_shares.get('tier3', 0.0)*100:.2f}% ({bm_counts.get('tier3', 0):,})</div></div>
+      <div class="card"><div class="label">Est. Cost / 1,000 Calls</div><div class="val">${bm.get('estimated_cost_per_1k_calls_usd', 0.0):.4f}</div></div>
+    </div>
+    <div class="meta" style="margin-bottom:0;"><strong>Cost Assumption:</strong> {html.escape(str(bm.get('assumption_note', 'n/a')))}</div>
+  </div>
+  {"<h2>Per-Policy Metrics</h2><table><thead><tr><th>Policy</th><th>Regulation Ref</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th><th>TP / FP / FN / TN</th></tr></thead><tbody>" + policy_rows + "</tbody></table>" if policy_rows else ""}
   {"<h2>Calibration Reliability Table</h2><table><thead><tr><th>Confidence Bin</th><th>Count</th><th>Mean Prob</th><th>Empirical Rate</th></tr></thead><tbody>" + cal_rows + "</tbody></table>" if cal_rows else ""}
   <h2>Violation Drill-Down (Redacted Evidence)</h2>
   <div class="controls">

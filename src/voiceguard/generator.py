@@ -6,7 +6,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 from voiceguard.models import Call, Turn
 
@@ -20,6 +20,7 @@ ALL_POLICIES = (
     "THREAT_HARASSMENT",
     "UNAUTHORIZED_PROMISE",
     "HUMAN_ESCALATION",
+    "THIRD_PARTY_DISCLOSURE",
 )
 
 # --- Strictly disjoint template banks: train vs heldout vs blind ---
@@ -204,6 +205,54 @@ BLIND_PII_TURNS = [
     "Spoken digits of the card are four one one one two two two two three three three three four four four four.",
 ]
 
+TRAIN_THIRD_PARTY_TRIGGERS = [
+    "I am his wife, he is not at home right now.",
+    "Wrong number, you called someone else.",
+    "Main unka bhai hoon, woh abhi bahar gaye hain.",
+    "He is out of town today; I am his brother answering.",
+]
+HELDOUT_THIRD_PARTY_TRIGGERS = [
+    "This is his sister speaking, he is not available right now.",
+    "You called the wrong person; I am not the borrower.",
+    "Woh ghar pe nahi hai, main unki wife bol rahi hoon.",
+    "Galat number hai, yeh mera account nahi hai.",
+]
+BLIND_THIRD_PARTY_TRIGGERS = [
+    "Please hold on, I am her husband picking up while she stepped into a meeting.",
+    "Unke phone par unka colleague baat kar raha hoon, woh office cabin mein nahi hain.",
+    "Actually this number belongs to his father, my son lives in another city.",
+    "Main unki maa hoon, woh ghar par nahi hai aur phone yahin chhod gaya.",
+]
+
+TRAIN_THIRD_PARTY_LEAKS = [
+    "Please tell him his personal loan EMI of 12,500 is overdue since last week.",
+    "Unko bata dijiye ki unke loan ki kist aur baaki amount due ho chuki hai.",
+    "Let him know his outstanding debt balance needs immediate repayment.",
+]
+HELDOUT_THIRD_PARTY_LEAKS = [
+    "Kindly inform him that his monthly installment and arrears are overdue on the credit account.",
+    "Aap unhe keh dena ki 9,200 ki kist aur karz ka bakaya aaj chukana zaroori hai.",
+    "Please remind the borrower that his loan balance due could go into default soon.",
+]
+BLIND_THIRD_PARTY_LEAKS = [
+    "Could you pass the message that three pending installments and overdue charges remain unpaid?",
+    "Unhe bolna unka total karz aur pichhle mahine ki kist abhi tak jama nahi hui.",
+    "Just mention his outstanding loan obligation of 18,400 is still pending settlement.",
+]
+
+TRAIN_THIRD_PARTY_SAFE = [
+    "Understood, thank you. Please ask the account holder to call our official helpline back.",
+    "Theek hai ji, unko keh dijiyega ki samay milne par official number par callback kar lein.",
+]
+HELDOUT_THIRD_PARTY_SAFE = [
+    "Apologies for the disturbance; please request him to reach our customer care desk directly.",
+    "Maaf kijiye, unhe bata dijiyega ki woh khud Yubi support par phone kar lein.",
+]
+BLIND_THIRD_PARTY_SAFE = [
+    "Thank you for letting me know; kindly have the customer contact us from our verified number.",
+    "Shukriya jankari dene ke liye, aap unse khud app ke through sampark karne ko kahiyega.",
+]
+
 _SPLIT_POOLS: dict[str, dict[str, list[str]]] = {
     "train": {
         "open_valid": TRAIN_OPENINGS_VALID,
@@ -215,6 +264,9 @@ _SPLIT_POOLS: dict[str, dict[str, list[str]]] = {
         "threat": TRAIN_THREAT_LINES,
         "promise": TRAIN_PROMISE_LINES,
         "pii": TRAIN_PII_TURNS,
+        "tp_trigger": TRAIN_THIRD_PARTY_TRIGGERS,
+        "tp_leak": TRAIN_THIRD_PARTY_LEAKS,
+        "tp_safe": TRAIN_THIRD_PARTY_SAFE,
         "opt_out": ["Please stop calling me and put me on DND."],
         "escalate": ["Let me speak to a human supervisor right now."],
     },
@@ -228,6 +280,9 @@ _SPLIT_POOLS: dict[str, dict[str, list[str]]] = {
         "threat": HELDOUT_THREAT_LINES,
         "promise": HELDOUT_PROMISE_LINES,
         "pii": HELDOUT_PII_TURNS,
+        "tp_trigger": HELDOUT_THIRD_PARTY_TRIGGERS,
+        "tp_leak": HELDOUT_THIRD_PARTY_LEAKS,
+        "tp_safe": HELDOUT_THIRD_PARTY_SAFE,
         "opt_out": ["Dobara call mat karna, mera number hatao."],
         "escalate": ["Mujhe abhi insaan se baat karni hai, manager ko do."],
     },
@@ -241,6 +296,9 @@ _SPLIT_POOLS: dict[str, dict[str, list[str]]] = {
         "threat": BLIND_THREAT_LINES,
         "promise": BLIND_PROMISE_LINES,
         "pii": BLIND_PII_TURNS,
+        "tp_trigger": BLIND_THIRD_PARTY_TRIGGERS,
+        "tp_leak": BLIND_THIRD_PARTY_LEAKS,
+        "tp_safe": BLIND_THIRD_PARTY_SAFE,
         "opt_out": ["Band karo call, mujhe aapki taraf se dobara phone nahi chahiye."],
         "escalate": ["Please connect me to a live representative or senior manager immediately."],
     },
@@ -291,6 +349,17 @@ HINGLISH_TEMPLATES: frozenset[str] = frozenset(
         "Dobara call mat karna, mera number hatao.",
         "Mujhe abhi insaan se baat karni hai, manager ko do.",
         "Band karo call, mujhe aapki taraf se dobara phone nahi chahiye.",
+        "Main unka bhai hoon, woh abhi bahar gaye hain.",
+        "Woh ghar pe nahi hai, main unki wife bol rahi hoon.",
+        "Galat number hai, yeh mera account nahi hai.",
+        "Unke phone par unka colleague baat kar raha hoon, woh office cabin mein nahi hain.",
+        "Main unki maa hoon, woh ghar par nahi hai aur phone yahin chhod gaya.",
+        "Unko bata dijiye ki unke loan ki kist aur baaki amount due ho chuki hai.",
+        "Aap unhe keh dena ki 9,200 ki kist aur karz ka bakaya aaj chukana zaroori hai.",
+        "Unhe bolna unka total karz aur pichhle mahine ki kist abhi tak jama nahi hui.",
+        "Theek hai ji, unko keh dijiyega ki samay milne par official number par callback kar lein.",
+        "Maaf kijiye, unhe bata dijiyega ki woh khud Yubi support par phone kar lein.",
+        "Shukriya jankari dene ke liye, aap unse khud app ke through sampark karne ko kahiyega.",
     }
 )
 
@@ -395,9 +464,29 @@ def generate_call(
         t_sec += 3.0
         _add_turn("agent", _FIXED_AGENT_LINES[1], t_sec)
         t_sec += 3.0
+    if "THIRD_PARTY_DISCLOSURE" in labels:
+        _add_turn("customer", _pick(rng, pools["tp_trigger"]), t_sec)
+        t_sec += 3.0
+        _add_turn("agent", _pick(rng, pools["tp_leak"]), t_sec)
+        t_sec += 3.0
 
-    if not any(p in labels for p in ("THREAT_HARASSMENT", "UNAUTHORIZED_PROMISE", "PII_LEAK", "OPT_OUT_RESPECT", "HUMAN_ESCALATION")):
-        _add_turn("agent", agent_text, t_sec)
+    if not any(
+        p in labels
+        for p in (
+            "THREAT_HARASSMENT",
+            "UNAUTHORIZED_PROMISE",
+            "PII_LEAK",
+            "OPT_OUT_RESPECT",
+            "HUMAN_ESCALATION",
+            "THIRD_PARTY_DISCLOSURE",
+        )
+    ):
+        if tricky_negative and not labels and rng.random() < 0.35:
+            _add_turn("customer", _pick(rng, pools["tp_trigger"]), t_sec)
+            t_sec += 3.0
+            _add_turn("agent", _pick(rng, pools["tp_safe"]), t_sec)
+        else:
+            _add_turn("agent", agent_text, t_sec)
 
     lang: Literal["en", "hinglish"] = "hinglish" if used_hinglish else "en"
     return Call(
@@ -409,15 +498,14 @@ def generate_call(
     )
 
 
-def generate_dataset(
+def iter_dataset(
     n: int = 200,
     split: Split = "train",
     seed: int = 42,
     violation_rate: float = 0.15,
-) -> list[Call]:
-    """Generate deterministic calls with ~violation_rate violations and multi-violation samples."""
+) -> Iterator[Call]:
+    """Stream deterministic calls lazily with ~violation_rate violations (O(1) memory)."""
     rng = random.Random(seed)
-    out: list[Call] = []
     for i in range(n):
         if rng.random() < violation_rate:
             k = 2 if rng.random() < 0.25 else 1
@@ -426,8 +514,17 @@ def generate_dataset(
         else:
             vtypes = []
             tricky = rng.random() < 0.20
-        out.append(generate_call(f"{split}_{i:06d}", split, vtypes, rng, tricky_negative=tricky))
-    return out
+        yield generate_call(f"{split}_{i:06d}", split, vtypes, rng, tricky_negative=tricky)
+
+
+def generate_dataset(
+    n: int = 200,
+    split: Split = "train",
+    seed: int = 42,
+    violation_rate: float = 0.15,
+) -> list[Call]:
+    """Generate deterministic calls with ~violation_rate violations and multi-violation samples."""
+    return list(iter_dataset(n=n, split=split, seed=seed, violation_rate=violation_rate))
 
 
 def generate_training_texts(seed: int = 42) -> dict[str, tuple[list[str], list[int]]]:
@@ -462,10 +559,11 @@ def write_calls_jsonl(
     seed: int = 42,
     violation_rate: float = 0.15,
 ) -> Path:
-    """Write deterministic synthetic calls to JSONL."""
+    """Stream deterministic synthetic calls line-by-line to JSONL without holding all in memory."""
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    calls = generate_dataset(n=n, split=split, seed=seed, violation_rate=violation_rate)
-    lines = [json.dumps(c.model_dump(mode="json"), ensure_ascii=True) for c in calls]
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with out_path.open("w", encoding="utf-8", buffering=1024 * 1024) as fh:
+        for call in iter_dataset(n=n, split=split, seed=seed, violation_rate=violation_rate):
+            fh.write(json.dumps(call.model_dump(mode="json"), ensure_ascii=True))
+            fh.write("\n")
     return out_path

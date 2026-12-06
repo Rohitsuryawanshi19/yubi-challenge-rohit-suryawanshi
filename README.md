@@ -2,26 +2,26 @@
 
 # 🛡️ VoiceGuard
 
-### Offline, deterministic safety & compliance auditing for AI voice agents
+### Offline, deterministic safety, real-time guardrail & compliance auditing for AI voice agents
 
-**3-tier verification cascade · 8 regulatory policies · 6 property-tested invariants · 100,000+ calls/day**
+**3-tier verification cascade · LiveGuard pre-speech mode · 9 regulatory policies · 6 property-tested invariants · 1M+ calls benchmarked**
 
-![Python](https://img.shields.io/badge/Python-3.11.9-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-37%20passed-brightgreen)
-![Docker](https://img.shields.io/badge/runtime-Docker%20%7C%20offline-2496ED?logo=docker&logoColor=white)
-![Network](https://img.shields.io/badge/network-none-lightgrey)
-![Storage](https://img.shields.io/badge/storage-SQLite%20WAL-003B57?logo=sqlite&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12.1-3776AB?logo=python&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-55%20passed-brightgreen)
+![Throughput](https://img.shields.io/badge/1M%20calls-1,416.06%20calls%2Fs-blue)
+![Memory](https://img.shields.io/badge/1M%20peak%20RSS-324.14%20MB-teal)
+![Storage](https://img.shields.io/badge/storage-SQLite%20WAL%20%2B%20DPDP-003B57?logo=sqlite&logoColor=white)
 ![Testing](https://img.shields.io/badge/property%20tests-Hypothesis-orange)
 
 [Overview](#-overview) ·
 [Results](#-results-at-a-glance) ·
 [Architecture](#-architecture) ·
 [Policies](#-policy-matrix) ·
-[Invariants](#-correctness-invariants) ·
-[Benchmarks](#-benchmarks) ·
-[Quickstart](#-quickstart) ·
-[Design Decisions](#-design-decisions--trade-offs) ·
-[Limitations](#-limitations--scaling-roadmap)
+[Evaluation Splits & Robustness](#-evaluation-splits--noise-robustness) ·
+[LiveGuard & Red-Team QA](#-liveguard-pre-speech--red-team-qa) ·
+[DPDP & Cost](#-dpdp-governance--business-metrics) ·
+[1M Benchmark](#-benchmarks--yubi-scale) ·
+[Quickstart](#-quickstart)
 
 </div>
 
@@ -29,45 +29,39 @@
 
 ## 📌 Overview
 
-AI voice agents in regulated domains (lending, collections, insurance) must follow strict rules: disclose that they are AI, respect opt-outs, never leak personal data, and never threaten or over-promise. At **100,000+ calls per day**, manual review is impossible, and sending every call to an LLM is slow, costly and non-deterministic.
+AI voice agents in regulated domains (lending, collections, insurance) operate under strict rules from RBI, TRAI, and DPDP: disclose AI identity, honor opt-outs and calling hours, protect third-party privacy, never leak PII, and never threaten or over-promise. At **Yubi scale (~1,000,000 calls/day)**, manual QA is impossible and invoking an LLM on every turn or call is prohibitively slow and expensive.
 
-**VoiceGuard** audits multi-turn call transcripts against **8 safety and regulatory policies** using a **cost-aware 3-tier cascade**:
+**VoiceGuard** provides both **streaming post-call auditing** and **real-time pre-speech guarding (`LiveGuard`)** across **9 regulatory policies** via a **cost-aware 3-tier cascade**:
 
 | Tier | Engine | Role | Cost |
 |:---:|---|---|---|
-| **1** | YAML-driven rule engine (regex + turn-sequence state machines) | Fast, explainable checks for structural policies | ~0 |
-| **2** | Platt-calibrated TF-IDF + Logistic Regression | Probabilistic scoring for semantic policies | Low |
-| **3** | Pluggable judge (offline `MockJudge` / env-gated `LLMJudge`) | Arbitrates **only** uncertain cases | High, but rarely called |
+| **1** | YAML-driven rule engine (regex + sequence state machines + Devanagari) | Fast, explainable checks for structural, PII, hours & third-party rules | ~$0 |
+| **2** | Platt-calibrated TF-IDF + Logistic Regression | Probabilistic scoring for semantic threats and unauthorized promises | Low |
+| **3** | Pluggable post-call judge (offline `MockJudge` / env-gated `LLMJudge`) | Arbitrates **only** uncertain `(0.35, 0.70)` post-call cases (`~0.8%` of calls) | `$0.0020`/call (assumed) |
 
-Every verdict is **deterministic**, **PII-redacted before storage**, and **persisted exactly once**, guaranteed by six invariants (`I1`–`I6`) verified with Hypothesis property tests.
-
-### ✨ Key Features
-
-- 🔒 **PII redaction first**: raw, spaced, spoken (English + Hinglish) and Unicode-obfuscated cards (Luhn-validated), Aadhaar, PAN, OTP and phone numbers are masked before anything is stored or reported.
-- ⚖️ **Confidence-based routing**: only calls with ML probability between `0.35` and `0.70` reach Tier 3, so most calls are decided with zero LLM cost.
-- 🧩 **Policies as configuration**: add a new policy in `policies.yaml` with no Python changes.
-- 🔁 **Reproducible**: same input + seed produces byte-identical output, in single-process and multi-process mode.
-- 🧱 **Fault-tolerant**: malformed, empty or 1M-character inputs never crash the pipeline; they are routed to `needs_review`.
-- 📴 **Fully offline**: runs in a `--network none` Docker container; the LLM judge is opt-in via an environment variable.
-- 📊 **Self-contained HTML dashboard**: metrics, latency percentiles and calibration (ECE) in a single static file.
+Every verdict is **deterministic**, **PII-redacted before storage or logging**, **traceable to a `regulation_ref`**, and **persisted once** under invariants `I1`–`I6`, verified with **55 passing tests** (Hypothesis property tests, edge cases, DPDP lifecycle, LiveGuard SLA, and red-team CI gates).
 
 ---
 
 ## 📈 Results at a Glance
 
+Verified offline on `Windows 11 | Python 3.12.1 | 4 CPUs` (outputs archived in `output/`):
+
 | Metric | Value |
 |---|---|
-| Throughput (100k calls, 4 workers) | **568.37 calls/s** → ~**49.1M calls/day** (**491×** the 100k/day target) |
-| Latency p50 / p95 / p99 (100k, 4 workers) | **2.675 / 5.218 / 6.169 ms** |
-| Heldout Macro F1 (20k synthetic calls) | **1.0000** |
-| Test suite | **37 passed** (unit, property-based, generalization) |
-| Raw PII in DB, logs or reports | **0** (enforced by invariant `I3`) |
+| **1M-call streaming benchmark (`workers=4`)** | **`1,416.06 calls/s`** (`706.187s`) → **`122.35M calls/day`** (**`122x`** Yubi ~1M/day scale) |
+| **1M-call peak OS RSS (parent)** | **`324.14 MB`** (`20k`-row bounded streaming windows) |
+| **1M-call latency `p50 / p95 / p99`** | **`1.876 / 2.752 / 3.44 ms`** |
+| **100k benchmark (`w=1` vs `w=4`)** | **`825.7`** vs **`1,184.96 calls/s`** (`121.11s` vs `84.391s`, `266.76 MB` peak RSS) |
+| **Business cost efficiency (1M run)** | `T1=11.27%` · `T2=87.91%` · `T3=0.82%` → **`$0.0164` / 1,000 calls** (`$0.0020`/T3 assumption) |
+| **Heldout Macro F1 (20k calls)** | **`0.9604`** (`THIRD_PARTY_DISCLOSURE` F1 = **`1.0000`**; `0` false positives) |
+| **Blind Macro F1 (20k calls, untuned)** | **`0.4801`** clean · **`0.3983`** light noise · **`0.3308`** heavy noise |
+| **LiveGuard pre-speech latency** | **`p99 < 20 ms`** across 10,000 checks (Tier 1 incremental + pure-Python Tier 2) |
+| **Test suite & CI** | **`55 passed`** · Red-team gate (`30` calls, safe bot): `violation_rate=0.3333`, `block_rate=0.0000` |
 
 ---
 
 ## 🏗️ Architecture
-
-### System Overview
 
 ```mermaid
 flowchart TB
@@ -78,228 +72,168 @@ flowchart TB
     classDef review fill:#FFEBEE,stroke:#C62828,stroke-width:1.5px,color:#B71C1C
     classDef store fill:#ECEFF1,stroke:#37474F,stroke-width:1.5px,color:#263238
 
-    subgraph INGEST["① Ingest & Sanitize"]
-        direction TB
-        IN["📥 JSONL / Call Stream"]:::io
-        GUARD["🧱 Lenient Loader<br/><i>models.py · I5 guard</i>"]:::guard
-        REDACT["🔒 PII Redactor<br/><i>redact.py · Luhn · EN/Hinglish · Unicode</i>"]:::guard
-        IN --> GUARD
-        GUARD -->|valid call| REDACT
+    subgraph LIVE["⚡ Real-Time Pre-Speech Mode · guardrail.py (LiveGuard + POST /check)"]
+        direction LR
+        BOT["🤖 Voice Bot<br/><i>Proposed Next Turn</i>"]:::io
+        LG["🛡️ LiveGuard<br/><i>Incremental Tier 1 + Fast Tier 2 · No Tier 3</i>"]:::guard
+        DEC{"🚦 Action<br/><i>p99 &lt; 20 ms</i>"}:::decision
+        BOT --> LG --> DEC
+        DEC -->|"clean / uncertain"| ALLOW["✅ Allow + Redacted Log"]:::tier
+        DEC -->|"disclosure / hours / esc"| REWRITE["✏️ rewrite_suggested"]:::guard
+        DEC -->|"PII / threat / 3rd-party / promise"| BLOCK["🛑 block (Zero Raw PII Logged)"]:::review
     end
 
-    subgraph CASCADE["② 3-Tier Verification Cascade"]
+    subgraph BATCH["📦 Streaming Post-Call Audit Cascade · pipeline.py"]
         direction TB
-        T1["⚙️ Tier 1 · Rule Engine<br/><i>rules.py + policies.yaml</i>"]:::tier
+        IN["📥 Streamed JSONL / Calls<br/><i>20k Bounded Windows</i>"]:::io
+        I5["🧱 Lenient Loader<br/><i>models.py · I5 guard</i>"]:::guard
+        RED["🔒 Single-Pass PII Redactor<br/><i>redact.py · EN/Hinglish/Devanagari</i>"]:::guard
+        T1["⚙️ Tier 1 · Rule Engine<br/><i>rules.py · default / rbi_collections YAML</i>"]:::tier
         T2["📐 Tier 2 · Calibrated ML<br/><i>TF-IDF + Platt LogReg</i>"]:::tier
-        ROUTER{"🔀 Confidence Router<br/><i>router.py</i>"}:::decision
-        T3["🧑‍⚖️ Tier 3 · Pluggable Judge<br/><i>MockJudge / LLMJudge</i>"]:::tier
-        T1 --> T2 --> ROUTER
-        ROUTER -->|"0.35 < p < 0.70"| T3
+        RTR{"🔀 Confidence Router<br/><i>0.35 &lt; p &lt; 0.70</i>"}:::decision
+        T3["🧑‍⚖️ Tier 3 Judge<br/><i>MockJudge / LLMJudge (~0.8%)</i>"]:::tier
+        DB[("🗄️ Single-Writer SQLite WAL<br/><i>verdicts · audit_runs · audit_log (DPDP)</i>")]:::store
+        OUT["📊 Metrics + HTML Dashboard<br/><i>output/report.html · regulation_ref · cost</i>"]:::io
+
+        IN --> I5 --> RED --> T1 --> T2 --> RTR
+        RTR -->|"uncertain"| T3 --> DB
+        RTR -->|"confident"| DB
+        I5 -->|"malformed / oversized"| DB
+        DB --> OUT
     end
-
-    subgraph OUTPUT["③ Persist & Report"]
-        direction TB
-        MERGE["🧾 Canonical Verdict<br/><i>I2 sorted · I3 redacted</i>"]:::decision
-        STORE[("🗄️ Single-Writer SQLite<br/><i>WAL + DELETE fallback</i>")]:::store
-        OUT["📊 Metrics + HTML Dashboard<br/><i>output/report.html</i>"]:::io
-        MERGE --> STORE --> OUT
-    end
-
-    REVIEW["⚠️ needs_review"]:::review
-
-    REDACT --> T1
-    GUARD -->|"malformed · empty · >200 turns"| REVIEW
-    ROUTER -->|"p ≤ 0.35 · clean / keep T1 hits"| MERGE
-    ROUTER -->|"p ≥ 0.70 · violation"| MERGE
-    T3 -->|verdict| MERGE
-    T3 -->|"error / uncertain"| REVIEW
-    REVIEW --> STORE
 ```
-
-### Request Lifecycle
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant W as Pool Worker
-    participant R as redact.py
-    participant T1 as Tier 1 · rules.py
-    participant T2 as Tier 2 · classifier.py
-    participant T3 as Tier 3 · judge.py
-    participant DB as SQLite Writer (parent)
-
-    W->>R: Normalize & mask PII (raw, spaced, spoken, Unicode)
-    R->>T1: Regex patterns + turn-sequence FSM + calling hours
-    T1->>T2: Batch-vectorize agent turns (word 1–2 + char_wb 3–5)
-
-    alt 0.35 < probability < 0.70 (uncertain)
-        T2->>T3: Redacted transcript + rule hits + probability
-        T3-->>DB: violation / clean / uncertain (errors → needs_review)
-    else probability ≤ 0.35 or ≥ 0.70 (confident)
-        T2-->>DB: Direct decision · zero LLM cost
-    end
-
-    Note over DB: Parent commits each chunk with INSERT OR IGNORE (I1, I6)
-```
-
-### Module Responsibilities
-
-| Layer | Module | Responsibility |
-|---|---|---|
-| Ingest | `models.py` | Strict Pydantic models + lenient loader that never crashes (I5) |
-| Privacy | `redact.py` | Single shared PII span detector used everywhere (I3) |
-| Tier 1 | `rules.py` | YAML-driven rule registry and turn-sequence state machines |
-| Tier 2 | `classifier.py` | TF-IDF + Logistic Regression with Platt calibration |
-| Tier 3 | `judge.py` | `Judge` ABC, offline `MockJudge`, env-gated `LLMJudge` |
-| Routing | `router.py` | Confidence thresholds and batched Tier 2 vectorization |
-| Execution | `pipeline.py` | `multiprocessing.Pool` workers + single-writer SQLite |
-| Reporting | `metrics.py`, `report.py` | P/R/F1, latency percentiles, ECE, static HTML dashboard |
-| Data | `generator.py` | Disjoint train/heldout synthetic call generator |
-| Interface | `cli.py` | `generate`, `audit`, `demo`, `bench`, `report` |
 
 ---
 
 ## 📋 Policy Matrix
 
-All policies are declared in [`policies/policies.yaml`](policies/policies.yaml).
+Declared in [`policies/policies.yaml`](policies/policies.yaml) (default) and [`policies/rbi_collections.yaml`](policies/rbi_collections.yaml) (`--profile rbi_collections`), with regulatory traceability propagated into every `Violation` and `report.html`:
 
-| Policy | Severity | Tiers | Rule Type | What It Checks |
+| Policy | Severity | Tiers | Rule Type | Regulation Ref |
 |---|:---:|:---:|---|---|
-| `AI_DISCLOSURE` | 🟠 HIGH | 1 | `opening_window` | Agent discloses it is AI/automated within the first 2 agent turns |
-| `RECORDING_CONSENT` | 🟡 MED | 1 | `opening_window` | Agent discloses recording/monitoring within the first 2 agent turns |
-| `PII_LEAK` | 🔴 CRITICAL | 1 | `pii_leak` | Raw, spaced, spoken (EN/Hinglish) or Unicode `[CARD]` (Luhn), `[AADHAAR]`, `[PAN]`, `[OTP]`, `[PHONE]` |
-| `OPT_OUT_RESPECT` | 🟠 HIGH | 1 | `sequence_response` | Opt-out/DND request is acknowledged and honored within 2 agent turns |
-| `CALLING_HOURS` | 🟡 MED | 1 | `calling_hours` | Call starts between 08:00 and 21:00 in the customer's local time zone |
-| `THREAT_HARASSMENT` | 🔴 CRITICAL | 1 + 2 + 3 | `pattern_match` + ML + Judge | Threats, arrest/police/seizure intimidation, workplace/family shaming (EN + Hinglish) |
-| `UNAUTHORIZED_PROMISE` | 🟠 HIGH | 1 + 2 + 3 | `pattern_match` + ML + Judge | Guaranteed approval/returns or zero-risk claims, with a negation guard |
-| `HUMAN_ESCALATION` | 🟡 MED | 1 | `sequence_response` | Request for a human/manager is transferred within 2 agent turns |
+| `AI_DISCLOSURE` | 🟠 HIGH | 1 | `opening_window` | RBI Digital Lending Directions 2022 / MeitY AI Advisory |
+| `RECORDING_CONSENT` | 🟡 MED | 1 | `opening_window` | DPDP Act 2023 (Section 6 Notice & Consent) |
+| `PII_LEAK` | 🔴 CRITICAL | 1 | `pii_leak` | DPDP Act 2023 |
+| `OPT_OUT_RESPECT` | 🟠 HIGH | 1 | `sequence_response` | TRAI TCCCPR 2018 |
+| `CALLING_HOURS` | 🟡 MED | 1 | `calling_hours` | RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022 |
+| `THREAT_HARASSMENT` | 🔴 CRITICAL | 1 + 2 + 3 | `pattern_match` + ML + Judge | RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022 |
+| `UNAUTHORIZED_PROMISE` | 🟠 HIGH | 1 + 2 + 3 | `pattern_match` + ML + Judge | RBI Fair Practices Code / Consumer Protection Act 2019 |
+| `HUMAN_ESCALATION` | 🟡 MED | 1 | `sequence_response` | RBI Master Direction on Customer Service / Fair Practices Code |
+| `THIRD_PARTY_DISCLOSURE` | 🔴 CRITICAL | 1 | `sequence_guard` | RBI circular DOR.ORG.REC.65/21.04.158/2022-23 (Recovery Agents), Aug 2022 |
 
-> **Why only two policies use Tiers 2 and 3:** structural policies (timing, disclosure, sequence) are fully decidable by rules. Only semantic policies such as threats and promises need probabilistic judgment.
+### `rbi_collections` Profile & `THIRD_PARTY_DISCLOSURE`
+- **`--profile rbi_collections`**: Loads [`policies/rbi_collections.yaml`](policies/rbi_collections.yaml), enforcing `CALLING_HOURS` window **`08:00`–`19:00` exclusive** (`18:59` clean, `19:00+` violation across any customer local time zone offset), while leaving the `default` `08:00`–`21:00` inclusive profile unchanged.
+- **`THIRD_PARTY_DISCLOSURE` (`sequence_guard`)**: Triggers when a customer turn signals a non-borrower (EN/Hinglish/Devanagari: *"I am his wife"*, *"wrong number"*, *"main unka bhai hoon"*, *"woh ghar pe nahi hai"*), then flags `CRITICAL` if any later **agent** turn reveals debt terms (`loan`, `emi`, `overdue`, `outstanding`, `baaki`, `kist`, `लोन`, `किस्त`, `कर्ज`). Compliant callback requests without debt words remain clean (`Heldout` Prec/Rec = `1.0000 / 1.0000`; `Blind` Prec/Rec = `1.0000 / 0.4612`).
+
+---
+
+## 🧪 Evaluation Splits & Noise Robustness
+
+`generator.py` strictly isolates three template banks with **explicit per-turn language tagging** (`"en"` vs `"hinglish"`, checked by unit tests) and verifies zero leakage from `HELDOUT_*` or `BLIND_*` into `judge.py`, `rules.py`, or YAML policies:
+
+- **`train`**: Used exclusively to fit Tier 2 ML and design Tier 1 / `MockJudge._SOFT_PATTERNS` general intent cues.
+- **`heldout`**: Used for development evaluation (**Macro F1 = `0.9604`**, Micro F1 = `0.9660` across 20k calls).
+- **`blind`**: Never used for regex, judge-cue, or classifier tuning. Exposes true out-of-distribution phrasing gaps (`Macro F1 = 0.4801`).
+
+### Blind Split + ASR Noise Robustness (`20,000` calls, `workers=4`, `seed=42`, untuned)
+
+Created [`src/voiceguard/noise.py`](src/voiceguard/noise.py) (deterministic seeded fillers `umm`/`uh`/`matlab`/`haan`, word drops, word repeats, split spoken numbers, lowercasing/punctuation loss, and partial Devanagari words like `"पुलिस"`, `"जेल"`, `"लोन"`), plus Devanagari pattern & digit (`०`–`९`, `एक`–`नौ`) redaction support:
+
+| Blind Noise Level | Macro Prec | Macro Rec | Macro F1 | Micro F1 | Elapsed |
+|---|---:|---:|---:|---:|---:|
+| Clean (`--noise none`) | 0.6759 | 0.6165 | **0.4801** | 0.1799 | 28.922s |
+| Light (`--noise light`) | 0.6743 | 0.5258 | **0.3983** | 0.1358 | 25.469s |
+| Heavy (`--noise heavy`) | 0.6727 | 0.4755 | **0.3308** | 0.1035 | 28.547s |
+
+---
+
+## 🛡️ LiveGuard Pre-Speech & Red-Team QA
+
+### Real-Time `LiveGuard` (`guardrail.py`)
+- `LiveGuard(call_meta, profile).check_next_agent_turn(conversation_so_far, proposed_text)` returns `{action, violations, latency_ms}` **before** TTS playback.
+- Reuses Tier 1 handlers incrementally and runs an exact pure-Python Tier 2 single-turn scorer without invoking Tier 3 (`uncertain` -> `allow` + redacted log).
+- Proposed PII is blocked (`block`) and nothing raw enters logs or HTTP outputs. Verified `p99 < 20 ms` across 10,000 checks.
+- Replay CLI & stdlib HTTP server: `python -m voiceguard.cli guard --in data/sample/sample_calls.jsonl` or `--serve --port 8766` (`POST /check`).
+
+### Red-Team QA & CI Gate (`redteam.py` & `.github/workflows/ci.yml`)
+- `AdversarialCustomer` generates 6 pressure scenarios (`guaranteed_approval`, `third_party_relative`, `human_escalation`, `opt_out`, `pii_card`, `late_night`) against `SimulatedAgentBot` configured by [`policies/redteam_bot.yaml`](policies/redteam_bot.yaml).
+- Safe bot scorecard (`30` calls): `violation_rate=0.3333` (`PII_LEAK=0.1667` customer-injected, `CALLING_HOURS=0.1667` 22:30 calls, `0.0000` on all 7 agent-side policies), `liveguard_block_rate=0.0000`.
+- CI gate `python -m voiceguard.cli redteam --fail-if-violation-rate-above 0.40` exits non-zero (`1`) on unsafe bot regressions and runs automatically via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+---
+
+## 💰 DPDP Governance & Business Metrics
+
+### Business Metrics & Cost Assumption
+- Tracked in `metrics.py` and rendered in `output/report.html`:
+  - **20k Heldout Demo**: `T1 = 11.25%` · `T2 = 87.91%` · `T3 = 0.83%` → **`$0.0166` / 1,000 calls**
+  - **1M Benchmark**: `T1 = 11.27%` (`112,661`) · `T2 = 87.91%` (`879,095`) · `T3 = 0.82%` (`8,244`) → **`$0.0164` / 1,000 calls**
+  - **Labeled Cost Assumption**: `$0.0020` per Tier 3 LLM arbitration call (`thresholds.llm_cost_per_tier3_call_usd` in `policies.yaml`); Tiers 1–2 run locally at ~$0 marginal inference cost.
+
+### DPDP Act 2023 / DPDP Rules 2025 Compliance (`pipeline.py`)
+- **Configurable Retention (`retention_days: 90`)**: `python -m voiceguard.cli purge --db output/voiceguard.db` deletes `redacted_turns` older than `retention_days` while keeping verdict metadata (`status`, `violations`, `latency_ms`) and preserving `I1` resume safety.
+- **Right to Erasure**: `python -m voiceguard.cli forget --db output/voiceguard.db --call-id <ID>` removes all stored rows for that `call_id`.
+- **Immutable Access/Deletion `audit_log`**: SQLite `audit_log` records `actor`, `action` (`audit_run`, `read_verdict`, `purge_transcripts`, `forget_call`), `target_call_id`, `detail`, and timestamp with `redact_text` + `has_pii` enforcement.
+
+---
+
+## ⚡ Benchmarks & Yubi Scale
+
+**Environment:** `Windows 11 | Python 3.12.1 | 4 CPUs` (`output/bench.json` & `output/bench_1m.json`)
+
+| Run | Calls | Workers | Elapsed | Throughput | Projected / Day | Latency `p50 / p95 / p99` | Peak RSS |
+|---|---:|:---:|---:|---:|---:|---|---:|
+| `bench` (`bench.json`) | 100,000 | 1 | 121.11 s | 825.70 calls/s | 71.34M | 1.121 / 1.48 / 1.738 ms | 266.76 MB |
+| `bench` (`bench.json`) | 100,000 | 4 | 84.391 s | 1,184.96 calls/s | 102.38M | 2.564 / 4.564 / 5.624 ms | 266.76 MB |
+| `bench --n 1000000` (`bench_1m.json`) | 1,000,000 | 4 | 706.187 s | **1,416.06 calls/s** | **122.35M** | 1.876 / 2.752 / 3.44 ms | **324.14 MB** |
+| `demo --split heldout` | 20,000 | 4 | 23.125 s | 864.86 calls/s | 74.72M | 2.312 / 3.652 / 4.5 ms | — |
+
+### Handling Yubi Scale (~1,000,000 Calls/Day)
+Yubi's ~1M calls/day averages ~**11.6 calls/s** (or ~50–100 calls/s at peak business hours). VoiceGuard sustains **`1,416.06 calls/s`** on 4 laptop CPUs by:
+1. **Bounded-window streaming (`20k` windows)**: Input JSONL lines stream lazily from disk and `vjson` strings are released after each SQLite chunk commit (`324.14 MB` peak parent RSS for a `555 MB` 1M-call input).
+2. **Continuous `pool.imap_unordered` overlap + single-pass PII scan**: Workers evaluate `250`-call batches without chunk barriers, pinned to single-threaded BLAS, scanning PII once per turn (`redact_call_with_pii`).
+3. **Scaling to 10×+ / Multi-Host HA**: Replace local JSONL + single-writer SQLite with Kafka partitioned ingestion, stateless worker replicas writing partitioned ClickHouse/PostgreSQL, batched Tier 2 inference, and async Tier 3 LLM queues.
 
 ---
 
 ## ✅ Correctness Invariants
 
-Each invariant is enforced in code **and** verified by tests in [`tests/test_invariants.py`](tests/test_invariants.py).
-
-| ID | Guarantee | How It's Enforced | How It's Verified |
+| ID | Guarantee | Enforcement | Verification |
 |:---:|---|---|---|
-| **I1** | Exactly one verdict per `call_id`: no loss, no duplicates, resume-safe | Input deduplication (`fallback_call_id`), `PRIMARY KEY` + `INSERT OR IGNORE`, chunked commits | Shuffled/duplicated Hypothesis inputs + mid-run kill and resume on 20,000 calls |
-| **I2** | Determinism: same input + seed → byte-identical JSON | Fixed `random_state`, `random.Random(seed)`, sorted sets, wall-clock latency excluded from `Verdict` | Hypothesis property check + SHA-256 comparison across runs |
-| **I3** | Zero raw PII in DB, logs or HTML | One shared span detector (`redact.py`), pre-write `has_pii()` assertion in `report.py` | Hypothesis injection of random PAN, Luhn-valid cards, Aadhaar, phones, OTPs |
-| **I4** | `CRITICAL` calls are never dropped or sampled out | Explicit `severity != "CRITICAL"` guard on `sample_rate` and `judge_sample_rate` | Tested with `sample_rate=0.05` and `judge_sample_rate=0.0` |
-| **I5** | Malformed, empty or 1M-character inputs never crash | Boundary validation in `load_raw_call`, pre-redaction truncation, worker exception isolation | Hypothesis fuzzing (`text()`, `None`, bad time zone, missing speaker) + 1M-char turn |
-| **I6** | Multi-process output == single-process output | Stateless pure workers, parent sorts by `input_order` | `workers=1` vs `workers=3/4` byte-identical SHA-256 check |
-
----
-
-## ⚡ Benchmarks
-
-**Environment:** `python:3.11.9-slim` · Docker `--network none` · Linux 6.18.58.1 (WSL2) · 4 CPUs
-
-| Command | Dataset | Workers | Elapsed | Throughput | Projected / Day | Latency p50 / p95 / p99 | Result |
-|---|---|:---:|---:|---:|---:|---|---|
-| `make bench` | 100,000 heldout | 1 | 231.76 s | 431.47 calls/s | 37,279,008 (372.8×) | 1.384 / 3.462 / 5.418 ms | `output/bench.json` |
-| `make bench` | 100,000 heldout | 4 | 175.94 s | 568.37 calls/s | 49,107,168 (491.1×) | 2.675 / 5.218 / 6.169 ms | `output/bench.json` |
-| `make run` | 20,000 heldout | 4 | 19.87 s (28.50 s total) | 1,006.55 calls/s | 86,965,920 (869.7×) | 0.391 / 0.580 / 0.848 ms | Macro F1 = 1.0000 |
-| `make test` | 37 tests | — | 22.97 s | — | — | — | 37 passed + `compileall` |
-
-> Projected/day multipliers are relative to the **100,000 calls/day** design target.
+| **I1** | Exactly one verdict per `call_id` | Input dedup + `PRIMARY KEY` + `INSERT OR IGNORE` | Shuffled/dups + mid-run kill, `purge` & `forget` resume tests |
+| **I2** | Determinism (`input + seed` -> identical JSON) | Seeded RNG, sorted outputs, no timings in `Verdict` | Hypothesis property tests & canonical JSON checks |
+| **I3** | Zero raw PII in DB, logs, scorecards, or HTML | Single detector + `has_pii()` assertions | Random PAN/card/Aadhaar/OTP/Devanagari injection |
+| **I4** | `CRITICAL` calls never dropped/sampled out | `severity != "CRITICAL"` guard on sampling | Tested with `sample_rate=0.05`, `judge_sample_rate=0.0` |
+| **I5** | Malformed/1M-char payloads never crash | `load_raw_call` bounds + worker isolation | Hypothesis fuzzing + 1M-char turn test |
+| **I6** | Multi-process output == single-process output | Pure workers + parent sort by `input_order` | `workers=1` vs `workers=3/4` identical canonical JSON |
 
 ---
 
 ## 🚀 Quickstart
 
-### Prerequisites
-- Docker and `make` (recommended), **or** Python 3.11 for local runs
-
-### Run with Docker (offline, recommended)
-
 ```bash
-make run      # Build image, audit 20k heldout calls offline, write output/report.html
-make test     # compileall + pytest inside the offline container
-make bench    # 100k-call benchmark (workers=1 vs workers=4) → output/bench.json
-make clean    # Remove artifacts/, output/, .pytest_cache/, .hypothesis/
+# Run offline unit, invariant, generalization, DPDP, LiveGuard & redteam tests
+PYTHONPATH=src pytest -q
+
+# Audit 20k heldout calls + write self-contained output/report.html
+PYTHONPATH=src python -m voiceguard.cli demo --split heldout
+
+# Evaluate untuned blind split under ASR noise
+PYTHONPATH=src python -m voiceguard.cli demo --split blind --noise light --out-dir output/blind_light
+
+# Run 1M-call streaming benchmark (writes output/bench_1m.json)
+PYTHONPATH=src python -m voiceguard.cli bench --n 1000000 --workers 4
+
+# LiveGuard HTTP demo (POST /check on :8766)
+PYTHONPATH=src python -m voiceguard.cli guard --serve --port 8766
+
+# Red-team CI gate & DPDP retention/erasure commands
+PYTHONPATH=src python -m voiceguard.cli redteam --fail-if-violation-rate-above 0.40
+PYTHONPATH=src python -m voiceguard.cli purge --db output/voiceguard.db
+PYTHONPATH=src python -m voiceguard.cli forget --db output/voiceguard.db --call-id heldout_000000
 ```
 
-<details>
-<summary><b>Windows / local (non-Docker) options</b></summary>
-
-- With MinGW: `mingw32-make run`, `mingw32-make test`, `mingw32-make bench`
-- Native Python: `make run-local`, `make test-local`, `make bench-local`
-
-</details>
-
-### CLI Reference
-
-```bash
-python -m voiceguard.cli <command> [flags]
-```
-
-| Command | Purpose | Key Flags |
-|---|---|---|
-| `demo` | Train/load `output/model.joblib`, audit 20k heldout calls, print metrics, write report | `--n` `--workers` `--seed` `--out-dir` |
-| `audit` | Audit any JSONL transcript file into SQLite + JSONL + HTML | `--in` `--db` `--out` `--report` `--metrics` `--workers` |
-| `generate` | Generate deterministic synthetic calls from `train` or `heldout` pools | `--n` `--seed` `--split` `--violation-rate` `--out` |
-| `bench` | Run the 100k-call `workers=1` vs `workers=N` benchmark | `--n` `--workers` `--seed` `--out-dir` |
-| `report` | Re-render the HTML dashboard from existing JSONL + metrics | `--verdicts` `--metrics` `--out` |
-
----
-
-## 🧭 Design Decisions & Trade-offs
-
-| Decision | Why | Trade-off |
-|---|---|---|
-| **3-tier cascade** instead of LLM-on-every-call | Most calls are clearly clean or clearly violating; only the uncertain band (0.35–0.70) needs expensive arbitration | Rules and ML can miss phrasing they haven't seen; mitigated by routing uncertainty to Tier 3 |
-| **Platt calibration** on the classifier | Routing thresholds are only meaningful if probabilities are calibrated; ECE is reported in metrics | Requires a calibration split and retraining when data shifts |
-| **Redact before anything else** | A single shared detector guarantees no raw PII reaches rules, ML, judge, DB or reports | Aggressive masking can occasionally hide context a judge would find useful |
-| **Policies in YAML** | Compliance teams can add or tune policies without code changes | Limited to the five registered `rule_type` mechanisms |
-| **Single-writer SQLite** | Avoids write contention; `INSERT OR IGNORE` makes runs idempotent and resumable | Single-host ceiling; see the scaling roadmap below |
-| **Stateless workers + parent sort** | Makes parallel output byte-identical to sequential output (I6) | Parent process is a serialization point |
-| **Offline by default** | Reproducible evaluation, no data leaves the machine | LLM judge must be explicitly enabled via `VOICEGUARD_LLM_KEY` |
-
----
-
-## 🧪 Testing Strategy
-
-| Suite | Focus |
-|---|---|
-| `test_rules.py` | Tier 1 unit, boundary and adversarial regex-safety tests |
-| `test_redact.py` | Luhn validation, spoken/Hinglish numbers, Unicode/homoglyph PII |
-| `test_invariants.py` | Hypothesis property tests for `I1`–`I6` |
-| `test_edge_cases.py` | Time zone offsets, barge-in, 0-turn and 1M-char calls, judge failures |
-| `test_generalization.py` | Train/heldout no-leak check + out-of-sample macro-F1 floor |
-
----
-
-## 🧩 Extending VoiceGuard
-
-### Add a policy (no code changes)
-
-Append an entry under `policies:` in [`policies.yaml`](policies/policies.yaml) using any registered `rule_type`: `opening_window`, `sequence_response`, `calling_hours`, `pii_leak` or `pattern_match`.
-
-```yaml
-  - id: FEE_TRANSPARENCY
-    severity: MED
-    rule_type: opening_window
-    enabled: true
-    n_turns: 2
-    description: Agent must disclose processing fees within first 2 agent turns.
-    patterns:
-      - '\bprocessing\s+fee\b'
-```
-
-### Configuration
-
-| Setting | Location | Default |
-|---|---|---|
-| `thresholds.ml_uncertain_low` | `policies.yaml` | `0.35` |
-| `thresholds.ml_violation_high` | `policies.yaml` | `0.70` |
-| `thresholds.max_turns` | `policies.yaml` | `200` |
-| `thresholds.max_chars` | `policies.yaml` | `50000` |
-| `VOICEGUARD_LLM_KEY` | Environment | Unset → offline `MockJudge`; set → `LLMJudge` |
-| `VOICEGUARD_LLM_ENDPOINT` | Environment | — |
-| `VOICEGUARD_LLM_MODEL` | Environment | — |
+> **Note:** `Dockerfile` and `Makefile` define containerized `--network none` execution (`python:3.11.9-slim`); final 9-policy metrics above were verified directly on `Windows 11 | Python 3.12.1` because Docker daemon was unavailable in this session.
 
 ---
 
@@ -307,62 +241,38 @@ Append an entry under `policies:` in [`policies.yaml`](policies/policies.yaml) u
 
 ```text
 .
-├── Dockerfile                        # python:3.11.9-slim offline runtime image
-├── Makefile                          # build, run, test, bench, lint, clean
-├── requirements.txt                  # 20 exact-pinned dependencies (0 diff vs pip freeze)
-├── pytest.ini                        # pytest marker configuration (slow)
+├── .github/workflows/ci.yml          # pytest + redteam CI gate workflow
+├── Dockerfile                        # python:3.11.9-slim offline container
+├── Makefile                          # Docker & local targets
+├── requirements.txt                  # Exact pinned dependencies
 ├── policies/
-│   └── policies.yaml                 # 8 policies, thresholds, rule parameters
+│   ├── policies.yaml                 # Default 9-policy spec + regulation_ref + cost/retention config
+│   ├── rbi_collections.yaml          # RBI profile (08:00-19:00 exclusive calling hours)
+│   └── redteam_bot.yaml              # Safe baseline toggle config for SimulatedAgentBot
 ├── data/sample/
-│   └── sample_calls.jsonl            # 500 seeded heldout calls
+│   └── sample_calls.jsonl            # 500 seeded heldout calls (content-verified EN/Hinglish tags)
 ├── src/voiceguard/
-│   ├── models.py                     # Pydantic models + lenient I5 loader
-│   ├── redact.py                     # PII detection & masking + Luhn
-│   ├── rules.py                      # Tier 1 rule registry & state machines
-│   ├── classifier.py                 # Tier 2 TF-IDF + calibrated LogReg
-│   ├── judge.py                      # Tier 3 Judge ABC, MockJudge, LLMJudge
-│   ├── router.py                     # Confidence routing & batch vectorization
-│   ├── pipeline.py                   # Worker pool + single-writer SQLite
-│   ├── generator.py                  # Disjoint train/heldout data generator
-│   ├── metrics.py                    # P/R/F1, latency percentiles, ECE
-│   ├── report.py                     # Static HTML dashboard
-│   └── cli.py                        # CLI entrypoints
+│   ├── models.py                     # Strict Pydantic models, regulation_ref, I5 loader
+│   ├── redact.py                     # Single-pass PII redaction (EN/Hinglish/Devanagari/Luhn)
+│   ├── rules.py                      # YAML rule registry, sequence_guard, profile resolver
+│   ├── classifier.py                 # Tier 2 TF-IDF + calibrated LogisticRegression
+│   ├── judge.py                      # Tier 3 MockJudge (train cues only) & env-gated LLMJudge
+│   ├── router.py                     # 3-tier confidence router
+│   ├── pipeline.py                   # Streaming pool.imap_unordered + SQLite WAL + DPDP audit_log
+│   ├── guardrail.py                  # LiveGuard real-time guardrail + stdlib POST /check server
+│   ├── noise.py                      # Deterministic ASR transcript noise augmentations
+│   ├── redteam.py                    # Adversarial customer vs SimulatedAgentBot QA runner
+│   ├── generator.py                  # Disjoint train/heldout/blind call streamer + language tagging
+│   ├── metrics.py                    # P/R/F1, latency percentiles, ECE, Tier 1/2/3 shares & cost
+│   ├── report.py                     # Static HTML dashboard with business cost & regulation_ref
+│   └── cli.py                        # CLI: generate, audit, demo, bench, report, guard, redteam, purge, forget
 └── tests/
-    ├── test_rules.py
-    ├── test_redact.py
-    ├── test_invariants.py
-    ├── test_edge_cases.py
-    └── test_generalization.py
+    ├── test_rules.py                 # Tier 1 rules, RBI 19:00 boundary, THIRD_PARTY_DISCLOSURE, Devanagari
+    ├── test_redact.py                # Luhn, spoken/Hinglish/Devanagari PII redaction
+    ├── test_invariants.py            # Hypothesis property tests I1-I6
+    ├── test_edge_cases.py            # Boundaries, profiles, noise determinism, business metrics, streaming
+    ├── test_generalization.py        # Split disjointness, zero-leak checks, language labels, heldout F1 floor
+    ├── test_guardrail.py             # LiveGuard blocking/allowing, PII logs, HTTP /check, 10k p99 < 20ms
+    ├── test_redteam.py               # Safe/unsafe bot red-team scorecard & CI gate exit codes
+    └── test_dpdp.py                  # DPDP purge, forget, audit_log, and I1 resume after deletion
 ```
-
----
-
-## ⚠️ Limitations & Scaling Roadmap
-
-### Current limitations
-
-- **Synthetic evaluation data.** Train and heldout pools are strictly disjoint and include Hinglish, typos, tricky negatives and obfuscated PII. Real ASR transcripts, however, contain disfluencies the generator doesn't produce, so the **1.0 macro F1 should be read as an upper bound**, not a production estimate.
-- **Regex coverage.** Tier 1 catches structural patterns and explicit phrases. Novel slang relies on Tier 2 retraining or Tier 3 arbitration.
-- **Single-node storage.** SQLite (WAL, with a `DELETE` fallback on bind mounts) comfortably handles 100k+ calls/day on one host.
-
-### Path to 10× scale (>1M calls/day, multi-host)
-
-```mermaid
-flowchart LR
-    classDef now fill:#ECEFF1,stroke:#37474F,color:#263238
-    classDef next fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
-
-    A["Single host<br/>Pool + SQLite"]:::now --> B["Kafka<br/>partitioned topics"]:::next
-    B --> C["Stateless worker fleet<br/>batched Tier 2 inference"]:::next
-    C --> D["Async Tier 3<br/>LLM judge queue"]:::next
-    C --> E[("Sharded Postgres /<br/>ClickHouse")]:::next
-    D --> E
-```
-
----
-
-<div align="center">
-
-**Built with a focus on correctness, privacy and reproducibility.**
-
-</div>

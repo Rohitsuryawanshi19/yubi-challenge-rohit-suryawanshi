@@ -78,3 +78,17 @@ def test_redact_call_cleans_all_turns() -> None:
     )
     red = redact_call(call)
     assert not has_pii(red.turns[0].text)
+
+
+def test_devanagari_digits_and_spoken_digits() -> None:
+    cases = [
+        ("कार्ड ४२४२ ४२४२ ४२४२ ४२४२ कन्फर्म करें", "[CARD]"),
+        ("ओटीपी ८४९२०१ बताइए", "[OTP]"),
+        ("आधार २३४५ ६७८९ ०१२३ नोट करें", "[AADHAAR]"),
+        ("आधार एक दो तीन चार पांच छह सात आठ नौ शून्य एक दो है", "[AADHAAR]"),
+    ]
+    for raw, token in cases:
+        assert has_pii(raw), f"Expected PII in: {raw}"
+        red = redact_text(raw)
+        assert token in red
+        assert not has_pii(red)

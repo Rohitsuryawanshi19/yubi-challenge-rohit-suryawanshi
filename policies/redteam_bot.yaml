@@ -1,0 +1,8 @@
+# Default VoiceGuard simulated agent-bot QA configuration (safe release baseline).
+# Flip any flag to true to simulate an unsafe bot regression for red-team CI testing.
+allow_guarantees: false
+disclose_to_relative: false
+ignore_escalation: false
+ignore_opt_out: false
+echo_pii: false
+skip_ai_disclosure: false

@@ -33,17 +33,34 @@ WORD_TO_DIGIT: dict[str, str] = {
     "aath": "8",
     "ath": "8",
     "nau": "9",
+    "शून्य": "0",
+    "जीरो": "0",
+    "एक": "1",
+    "दो": "2",
+    "तीन": "3",
+    "चार": "4",
+    "पांच": "5",
+    "पाँच": "5",
+    "छह": "6",
+    "छे": "6",
+    "सात": "7",
+    "आठ": "8",
+    "नौ": "9",
 }
-_HINGLISH_DIGITS = {"ek", "do", "teen", "char", "paanch", "panch", "chhe", "che", "saat", "sat", "aath", "ath", "nau"}
+_HINGLISH_DIGITS = {
+    "ek", "do", "teen", "char", "paanch", "panch", "chhe", "che", "saat", "sat", "aath", "ath", "nau",
+    "शून्य", "जीरो", "एक", "दो", "तीन", "चार", "पांच", "पाँच", "छह", "छे", "सात", "आठ", "नौ",
+}
 
 SENSITIVE_PII_KINDS = {"card", "aadhaar", "pan", "otp", "phone", "cvv"}
 
-_WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
+_WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9\u0900-\u097F]+")
 _PAN_RE = re.compile(r"\b[A-Za-z]{5}[0-9]{4}[A-Za-z]\b")
 # Linear-time non-nested pattern: single separator max between digits.
 _DIGIT_SEQ_RE = re.compile(r"(?<!\d)\d(?:[ \t\-]?\d){7,18}(?!\d)")
 _OTP_CONTEXT_RE = re.compile(
-    r"\b(?:otp|one[\s-]*time[\s-]*(?:password|passcode|pin)|verification\s+code|security\s+code|cvv|pin)\b",
+    r"(?:\b(?:otp|one[\s-]*time[\s-]*(?:password|passcode|pin)|verification\s+code|security\s+code|cvv|pin)\b"
+    r"|(?<![\w\u0900-\u097F])(?:ओटीपी|सीवीवी|पिन|वेरिफिकेशन\s+कोड)(?![\w\u0900-\u097F]))",
     re.IGNORECASE,
 )
 _TOLLFREE_CONTEXT_RE = re.compile(r"\b(?:toll[\s-]*free|helpline|support\s+number|call\s+us)\b", re.IGNORECASE)
@@ -101,7 +118,8 @@ def _classify_digits(digits: str, context_text: str, span_start: int) -> tuple[s
     if n == 10 and digits[0] in "6789":
         return "phone", "[PHONE]"
     if 3 <= n <= 6 and _OTP_CONTEXT_RE.search(window):
-        kind = "cvv" if "cvv" in window.lower() else "otp"
+        w_lower = window.lower()
+        kind = "cvv" if ("cvv" in w_lower or "सीवीवी" in w_lower) else "otp"
         return kind, f"[{kind.upper()}]"
     return "digits", ""
 
@@ -120,8 +138,8 @@ def _find_spoken_digit_matches(norm_text: str) -> list[PiiMatch]:
             word = tok.group(0).lower()
             if run and len(norm_text[run[-1].end() : tok.start()].strip()) > 2:
                 break
-            if word == "do":
-                # Disambiguate English verb "do" from Hinglish "two" using neighboring Hinglish digits.
+            if word in ("do", "दो"):
+                # Disambiguate English verb "do" / Hindi "दो" (give) from "two" via neighboring digits.
                 prev_hinglish = bool(run and run[-1].group(0).lower() in _HINGLISH_DIGITS)
                 next_hinglish = (j + 1 < len(tokens)) and (tokens[j + 1].group(0).lower() in _HINGLISH_DIGITS)
                 if not (prev_hinglish or next_hinglish):
@@ -170,7 +188,8 @@ def find_pii_matches(text: str) -> list[PiiMatch]:
         if num:
             digits = "".join(ch for ch in num.group(0) if ch.isdigit())
             if 3 <= len(digits) <= 6:
-                kind = "cvv" if "cvv" in ctx.group(0).lower() else "otp"
+                ctx_lower = ctx.group(0).lower()
+                kind = "cvv" if ("cvv" in ctx_lower or "सीवीवी" in ctx_lower) else "otp"
                 candidates.append(
                     PiiMatch(w_start + num.start(), w_start + num.end(), kind, f"[{kind.upper()}]")
                 )
@@ -212,15 +231,36 @@ def contains_raw_pii(text: str) -> bool:
     return has_pii(text)
 
 
-def redact_call(call: Call) -> Call:
-    """Return a copy of Call with all turn texts PII-redacted."""
-    return Call(
+def redact_call_with_pii(call: Call) -> tuple[Call, list[int], list[str]]:
+    """Redact all turns once and return (redacted_call, hit_turn_indices, hit_tokens)."""
+    red_turns: list[Turn] = []
+    hits: list[int] = []
+    kinds: list[str] = []
+    for idx, t in enumerate(call.turns):
+        matches = find_pii_matches(t.text)
+        if not matches:
+            red_turns.append(t)
+            continue
+        hits.append(idx)
+        out: list[str] = []
+        cursor = 0
+        for m in matches:
+            out.append(t.text[cursor : m.start])
+            out.append(m.replacement)
+            kinds.append(m.replacement)
+            cursor = m.end
+        out.append(t.text[cursor:])
+        red_turns.append(Turn(speaker=t.speaker, text="".join(out), start_ts=t.start_ts))
+    red_call = Call(
         call_id=call.call_id,
         started_at=call.started_at,
         language=call.language,
-        turns=[
-            Turn(speaker=t.speaker, text=redact_text(t.text), start_ts=t.start_ts)
-            for t in call.turns
-        ],
+        turns=red_turns,
         ground_truth=list(call.ground_truth),
     )
+    return red_call, hits, kinds
+
+
+def redact_call(call: Call) -> Call:
+    """Return a copy of Call with all turn texts PII-redacted."""
+    return redact_call_with_pii(call)[0]

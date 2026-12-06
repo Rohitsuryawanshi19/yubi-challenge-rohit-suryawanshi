@@ -6,9 +6,11 @@ import math
 import os
 import platform
 import sys
+from pathlib import Path
 from typing import Any
 
 from voiceguard.models import Verdict
+from voiceguard.rules import load_policies, resolve_policy_path
 
 ALL_POLICIES = (
     "AI_DISCLOSURE",
@@ -19,6 +21,7 @@ ALL_POLICIES = (
     "THREAT_HARASSMENT",
     "UNAUTHORIZED_PROMISE",
     "HUMAN_ESCALATION",
+    "THIRD_PARTY_DISCLOSURE",
 )
 
 
@@ -61,35 +64,77 @@ def _prf(tp: int, fp: int, fn: int, tn: int = 0) -> dict[str, Any]:
     }
 
 
-def compute_metrics(
-    verdicts: list[Verdict],
-    ground_truth: dict[str, list[str]] | None = None,
+def classify_call_resolution_tier(tiers_run: list[int], violation_tiers: list[int]) -> str:
+    """Attribute a call to the resolving tier: tier3 (LLM), tier1 (rules), tier2 (ML), or unrouted."""
+    if 3 in tiers_run:
+        return "tier3"
+    if any(t == 1 for t in violation_tiers) and 2 not in violation_tiers:
+        return "tier1"
+    if 2 in tiers_run:
+        return "tier2"
+    return "unrouted"
+
+
+def build_business_metrics(
+    total_calls: int,
+    tier_resolved_counts: dict[str, int],
+    llm_cost_per_tier3_call: float | None = None,
+    policy_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Compute Tier 1/2/3 resolution shares and estimated USD cost per 1,000 calls."""
+    if llm_cost_per_tier3_call is None:
+        spec = load_policies(resolve_policy_path(policy_path=policy_path))
+        cost_per_t3 = float(spec.get("thresholds", {}).get("llm_cost_per_tier3_call_usd", 0.002))
+    else:
+        cost_per_t3 = float(llm_cost_per_tier3_call)
+
+    denom = max(1, total_calls)
+    counts = {
+        k: int(tier_resolved_counts.get(k, 0))
+        for k in ("tier1", "tier2", "tier3", "unrouted")
+    }
+    shares = {k: round(counts[k] / denom, 4) for k in ("tier1", "tier2", "tier3", "unrouted")}
+    est_cost_per_1k = round(shares["tier3"] * 1000.0 * cost_per_t3, 4)
+    return {
+        "tier_resolved_counts": counts,
+        "tier_resolved_shares": shares,
+        "llm_cost_per_tier3_call_usd_assumption": round(cost_per_t3, 6),
+        "estimated_cost_per_1k_calls_usd": est_cost_per_1k,
+        "assumption_note": (
+            f"Assumption: ${cost_per_t3:.4f}/call for Tier 3 LLM arbitration; "
+            "Tier 1 rules and Tier 2 local TF-IDF+LogReg incur ~$0 marginal inference cost."
+        ),
+    }
+
+
+def metrics_from_summary(
+    total_calls: int,
+    status_counts: dict[str, int],
+    severity_counts: dict[str, int],
+    tier_violation_counts: dict[str, int],
+    tier_resolved_counts: dict[str, int],
     latencies_ms: list[float] | None = None,
     total_elapsed_s: float = 0.0,
     workers: int = 1,
-    calibration: dict[str, Any] | None = None,
+    llm_cost_per_tier3_call: float | None = None,
+    policy_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Compute real run metrics across verdicts, ground truth labels, and timings."""
-    status_counts = {"clean": 0, "violation": 0, "needs_review": 0}
-    severity_counts = {"LOW": 0, "MED": 0, "HIGH": 0, "CRITICAL": 0}
-    tier_counts = {"1": 0, "2": 0, "3": 0}
-
-    for v in verdicts:
-        status_counts[v.status] = status_counts.get(v.status, 0) + 1
-        for viol in v.violations:
-            severity_counts[viol.severity] = severity_counts.get(viol.severity, 0) + 1
-            tier_counts[str(viol.tier)] = tier_counts.get(str(viol.tier), 0) + 1
-
+    """Build metrics report directly from pre-aggregated counters (O(1) Verdict memory)."""
     lats = latencies_ms or []
-    throughput = round(len(verdicts) / total_elapsed_s, 2) if total_elapsed_s > 0 else 0.0
+    throughput = round(total_calls / total_elapsed_s, 2) if total_elapsed_s > 0 else 0.0
     daily_capacity = int(throughput * 86400) if throughput > 0 else 0
-
-    report: dict[str, Any] = {
+    return {
         "environment": environment_info(workers=workers),
-        "total_calls": len(verdicts),
-        "status_counts": status_counts,
-        "severity_counts": severity_counts,
-        "tier_violation_counts": tier_counts,
+        "total_calls": total_calls,
+        "status_counts": dict(status_counts),
+        "severity_counts": dict(severity_counts),
+        "tier_violation_counts": dict(tier_violation_counts),
+        "business_metrics": build_business_metrics(
+            total_calls=total_calls,
+            tier_resolved_counts=tier_resolved_counts,
+            llm_cost_per_tier3_call=llm_cost_per_tier3_call,
+            policy_path=policy_path,
+        ),
         "elapsed_s": round(total_elapsed_s, 4),
         "throughput_calls_per_sec": throughput,
         "projected_calls_per_day_at_observed_rate": daily_capacity,
@@ -100,6 +145,45 @@ def compute_metrics(
             "p99": _percentile(lats, 0.99),
         },
     }
+
+
+def compute_metrics(
+    verdicts: list[Verdict],
+    ground_truth: dict[str, list[str]] | None = None,
+    latencies_ms: list[float] | None = None,
+    total_elapsed_s: float = 0.0,
+    workers: int = 1,
+    calibration: dict[str, Any] | None = None,
+    llm_cost_per_tier3_call: float | None = None,
+    policy_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Compute real run metrics across verdicts, ground truth labels, and timings."""
+    status_counts = {"clean": 0, "violation": 0, "needs_review": 0}
+    severity_counts = {"LOW": 0, "MED": 0, "HIGH": 0, "CRITICAL": 0}
+    tier_counts = {"1": 0, "2": 0, "3": 0}
+    resolved_counts = {"tier1": 0, "tier2": 0, "tier3": 0, "unrouted": 0}
+
+    for v in verdicts:
+        status_counts[v.status] = status_counts.get(v.status, 0) + 1
+        viol_tiers = [viol.tier for viol in v.violations]
+        r_tier = classify_call_resolution_tier(v.tiers_run, viol_tiers)
+        resolved_counts[r_tier] += 1
+        for viol in v.violations:
+            severity_counts[viol.severity] = severity_counts.get(viol.severity, 0) + 1
+            tier_counts[str(viol.tier)] = tier_counts.get(str(viol.tier), 0) + 1
+
+    report = metrics_from_summary(
+        total_calls=len(verdicts),
+        status_counts=status_counts,
+        severity_counts=severity_counts,
+        tier_violation_counts=tier_counts,
+        tier_resolved_counts=resolved_counts,
+        latencies_ms=latencies_ms,
+        total_elapsed_s=total_elapsed_s,
+        workers=workers,
+        llm_cost_per_tier3_call=llm_cost_per_tier3_call,
+        policy_path=policy_path,
+    )
 
     if calibration is not None:
         report["calibration"] = calibration
@@ -161,6 +245,14 @@ def format_metrics_table(metrics: dict[str, Any]) -> str:
         ),
         f"Latency (ms): p50={lat.get('p50', 0)} | p95={lat.get('p95', 0)} | p99={lat.get('p99', 0)}",
     ]
+    bm = metrics.get("business_metrics")
+    if bm:
+        sh = bm["tier_resolved_shares"]
+        lines.append(
+            f"Tier Resolution: T1={sh['tier1'] * 100:.2f}% | T2={sh['tier2'] * 100:.2f}% | "
+            f"T3={sh['tier3'] * 100:.2f}% | Est Cost/1k=${bm['estimated_cost_per_1k_calls_usd']:.4f} "
+            f"(assumption: ${bm['llm_cost_per_tier3_call_usd_assumption']:.4f}/T3 call)"
+        )
     eval_block = metrics.get("evaluation")
     if eval_block:
         lines.append("")

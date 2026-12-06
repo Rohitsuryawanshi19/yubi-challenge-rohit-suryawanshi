@@ -61,6 +61,7 @@ class Violation(BaseModel):
     tier: int
     confidence: float
     note: str = ""
+    regulation_ref: str = ""
 
 
 class Verdict(BaseModel):

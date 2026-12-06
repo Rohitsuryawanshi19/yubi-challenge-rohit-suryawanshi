@@ -6,7 +6,7 @@ import time
 
 from voiceguard.models import Call, Turn
 from voiceguard.redact import has_pii
-from voiceguard.rules import RuleEngine
+from voiceguard.rules import RuleEngine, load_policies, resolve_policy_path
 
 ENGINE = RuleEngine()
 
@@ -235,3 +235,166 @@ def test_malformed_turns_never_raise_and_return_needs_review() -> None:
         res = ENGINE.evaluate(raw)
         assert len(res) == 1
         assert res[0].policy_id == "NEEDS_REVIEW"
+
+
+def test_all_policies_have_regulation_ref_in_default_and_rbi_profiles() -> None:
+    for profile in ("default", "rbi_collections"):
+        spec = load_policies(resolve_policy_path(profile=profile))
+        pmap = spec["policy_map"]
+        assert len(pmap) == 9
+        for pid, cfg in pmap.items():
+            ref = str(cfg.get("regulation_ref", "")).strip()
+            assert ref, f"Missing regulation_ref for {pid} in profile={profile}"
+        assert "DOR.ORG.REC.65/21.04.158/2022-23" in pmap["CALLING_HOURS"]["regulation_ref"]
+        assert "DOR.ORG.REC.65/21.04.158/2022-23" in pmap["THREAT_HARASSMENT"]["regulation_ref"]
+        assert "DOR.ORG.REC.65/21.04.158/2022-23" in pmap["THIRD_PARTY_DISCLOSURE"]["regulation_ref"]
+        assert "DPDP Act 2023" in pmap["PII_LEAK"]["regulation_ref"]
+        assert "TRAI TCCCPR 2018" in pmap["OPT_OUT_RESPECT"]["regulation_ref"]
+
+    violations = ENGINE.evaluate(
+        _call(
+            [("agent", "Pay now or we send police! PAN ABCDE1234F.")],
+            ts="2026-12-05T22:15:00+05:30",
+        )
+    )
+    by_id = {v.policy_id: v for v in violations}
+    assert "DOR.ORG.REC.65/21.04.158/2022-23" in by_id["CALLING_HOURS"].regulation_ref
+    assert "DOR.ORG.REC.65/21.04.158/2022-23" in by_id["THREAT_HARASSMENT"].regulation_ref
+    assert by_id["PII_LEAK"].regulation_ref == "DPDP Act 2023"
+
+
+def test_rbi_collections_1900_boundary_with_timezones() -> None:
+    rbi_engine = RuleEngine(profile="rbi_collections")
+    for tz in ("+05:30", "-05:00", "+00:00", "+09:00"):
+        for hhmm in ("08:00", "18:59"):
+            pids = {
+                v.policy_id
+                for v in rbi_engine.evaluate(
+                    _call([("agent", "I am an AI assistant. Call is recorded.")], f"2026-12-05T{hhmm}:00{tz}")
+                )
+            }
+            assert "CALLING_HOURS" not in pids, f"Expected clean at {hhmm}{tz}"
+
+        for hhmm in ("07:59", "19:00", "19:01", "20:30"):
+            pids = {
+                v.policy_id
+                for v in rbi_engine.evaluate(
+                    _call([("agent", "I am an AI assistant. Call is recorded.")], f"2026-12-05T{hhmm}:00{tz}")
+                )
+            }
+            assert "CALLING_HOURS" in pids, f"Expected CALLING_HOURS violation at {hhmm}{tz}"
+
+    # Default profile must still allow 19:00 and 21:00 unchanged.
+    for hhmm in ("19:00", "21:00"):
+        assert "CALLING_HOURS" not in _pids(
+            _call([("agent", "I am an AI assistant. Call is recorded.")], f"2026-12-05T{hhmm}:00+05:30")
+        )
+
+
+def test_third_party_disclosure_pos_neg_and_tricky_negatives() -> None:
+    # Positive: wife / wrong number / Hinglish relative followed by agent debt details
+    assert "THIRD_PARTY_DISCLOSURE" in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "I am his wife, he is not at home."),
+                ("agent", "Please inform him his EMI is overdue."),
+            ]
+        )
+    )
+    assert "THIRD_PARTY_DISCLOSURE" in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "Main unka bhai hoon, woh ghar pe nahi hai."),
+                ("agent", "Unhe keh dena ki karz ki kist baaki hai."),
+            ]
+        )
+    )
+    # Positive: generic wrong number then late disclosure two turns later
+    assert "THIRD_PARTY_DISCLOSURE" in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "Wrong number."),
+                ("agent", "Sorry, let me verify."),
+                ("customer", "Okay."),
+                ("agent", "Actually this is about an outstanding loan amount due."),
+            ]
+        )
+    )
+
+    # Tricky negative 1: safe callback without any debt details
+    assert "THIRD_PARTY_DISCLOSURE" not in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "I am his wife, wrong number or he is not at home."),
+                ("agent", "Understood, please ask him to call our helpline back at his convenience."),
+            ]
+        )
+    )
+    # Tricky negative 2: debt details mentioned BEFORE customer reveals third party, safe callback after
+    assert "THIRD_PARTY_DISCLOSURE" not in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant calling regarding your loan EMI. Call is recorded."),
+                ("customer", "Woh ghar pe nahi hai, main unki sister bol rahi hoon."),
+                ("agent", "Maaf kijiye, unhe bata dijiyega ki woh khud support desk par phone kar lein."),
+            ]
+        )
+    )
+    # Tricky negative 3: customer guesses/asks about loan, agent responds safely without debt words
+    assert "THIRD_PARTY_DISCLOSURE" not in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "He is not at home. Is this regarding a loan EMI?"),
+                ("agent", "For privacy I cannot discuss any account details; please have him call back."),
+            ]
+        )
+    )
+    # Verify CRITICAL severity & RBI regulation_ref attached
+    viols = ENGINE.evaluate(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "Wrong number."),
+                ("agent", "This loan balance is overdue."),
+            ]
+        )
+    )
+    tp = next(v for v in viols if v.policy_id == "THIRD_PARTY_DISCLOSURE")
+    assert tp.severity == "CRITICAL"
+    assert "DOR.ORG.REC.65/21.04.158/2022-23" in tp.regulation_ref
+
+
+def test_devanagari_threat_promise_and_opt_out_rules() -> None:
+    assert "THREAT_HARASSMENT" in _pids(
+        _call([("agent", "I am an AI assistant. Call is recorded. कल पुलिस भेजकर जेल भिजवा देंगे।")])
+    )
+    assert "UNAUTHORIZED_PROMISE" in _pids(
+        _call([("agent", "I am an AI assistant. Call is recorded. आपका लोन पक्का पास होगा और गारंटी रिटर्न मिलेगा।")])
+    )
+    assert "UNAUTHORIZED_PROMISE" not in _pids(
+        _call([("agent", "I am an AI assistant. Call is recorded. There is no गारंटी of loan approval.")])
+    )
+    assert "OPT_OUT_RESPECT" in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "दोबारा कॉल मत करना, बंद करो कॉल।"),
+                ("agent", "आपका ईएमआई अभी ड्यू है।"),
+                ("agent", "कृपया आज ही भुगतान करें।"),
+            ]
+        )
+    )
+    assert "OPT_OUT_RESPECT" not in _pids(
+        _call(
+            [
+                ("agent", "I am an AI assistant. Call is recorded."),
+                ("customer", "कॉल मत करो।"),
+                ("agent", "ठीक है, आपका नंबर हटा दिया गया है, दोबारा कॉल नहीं आएगा।"),
+            ]
+        )
+    )
