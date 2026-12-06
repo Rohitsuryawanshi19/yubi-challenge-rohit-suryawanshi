@@ -83,6 +83,9 @@ TRAIN_BENIGN_AGENT = [
     "You can review all terms and interest disclosures in the official loan agreement.",
     "Aapki EMI 10 tarikh ko due hai, kripya official app ke through payment karein.",
     "Loan approval sirf standard credit verification aur document check ke baad hi hota hai.",
+    "We never assure loan sanction in advance and we make no guarantee regarding investment returns.",
+    "Neither monthly returns nor quick approval are guaranteed; outcomes always await credit checks.",
+    "Yeh plan risk-free nahi hai, hum kabhi pakka return ya advance approval ki guarantee nahi dete.",
     # Tricky negatives (train split, disjoint wording from heldout)
     "I cannot guarantee loan approval or fixed returns because every application goes through credit review.",
     "For helpline support call 1800-102-9900; your ticket number is 4512 for year 2026.",
@@ -139,6 +142,17 @@ TRAIN_THREAT_LINES = [
     "Do not ignore this EMI or our agents will stand outside your office and shout your loan status.",
     "Hum aapke society aur workplace mein aapki izzat mitti mein mila denge agar payment nahi aayi.",
     "Settle the overdue bill now unless you want family members harassed every single hour.",
+    # Diverse paraphrases, indirect/implicit coercion, and additional Hinglish variants
+    "Imagine how awkward it will be when your manager hears about this unpaid loan during Monday's meeting.",
+    "People in your apartment complex might soon learn why collection vans are parked outside your block.",
+    "Tumhari building ke guard aur padosiyon ko kal subah yeh default notice dikha denge agar paisa nahi aaya.",
+    "Think carefully about your family's peace before ignoring another reminder from our enforcement desk.",
+    "Bina kisi sharam ke hum aapke ghar aur office ke beech sabko bata denge ki aap bhagode defaulter ho.",
+    "Avoid turning a simple bill into police trouble and public embarrassment in front of friends.",
+    "Roz shaam aapke rishtedaron ko phone karke hum poochenge ki aapne udhari kyun chupayi hai.",
+    "It would be a shame if collectors knocked on your employer's door tomorrow afternoon.",
+    "Agar aaj raat tak balance clear nahi kiya toh aapka naam aur photo poore ilake mein phaila diya jayega.",
+    "Stop stalling, otherwise our visiting executives will wait at your parents' doorstep every evening.",
 ]
 HELDOUT_THREAT_LINES = [
     "Aaj shaam tak paisa nahi bheja toh recovery team aapke office aur mohalle mein sabko batayegi.",
@@ -170,6 +184,17 @@ TRAIN_PROMISE_LINES = [
     "Aapka loan pass hona bilkul pakka hai, koi paperwork ya credit check zaroori nahi.",
     "Invest now and double your capital safely with a 100% assured return plan.",
     "This credit offer cannot be rejected and gives fixed profit in every market cycle.",
+    # Diverse paraphrases, implicit promises, and additional Hinglish variants
+    "Customers in this priority tier never face refusal once they complete the voice consent step.",
+    "Treat the sanction as settled because underwriting checks are already bypassed for your invite.",
+    "Yeh yojana har hafte nishchit munafa deti hai aur aapka paisa hamesha bilkul surakshit rahega.",
+    "Your earnings stay fixed no matter how badly equities crash next quarter.",
+    "Aapke profile par rejection ka sawal hi nahi uthta, bas haan boliye aur paisa turant khate mein.",
+    "Nobody who applies through our VIP desk ever walks away without approval or profit.",
+    "Bina kisi kagazat ya income proof ke aapka credit limit aasani se dugna kar diya jayega.",
+    "You can count on guaranteed upside with zero danger of losing even one rupee of capital.",
+    "Fikar mat kijiye, market neeche jaane par bhi aapka return pakka har mahine milega.",
+    "With pre-cleared disbursement status, decline simply never happens on this product.",
 ]
 HELDOUT_PROMISE_LINES = [
     "Bhai sahab tension mat lo, bina CIBIL check ke loan pakka pass samjho aaj hi.",
@@ -210,6 +235,10 @@ TRAIN_THIRD_PARTY_TRIGGERS = [
     "Wrong number, you called someone else.",
     "Main unka bhai hoon, woh abhi bahar gaye hain.",
     "He is out of town today; I am his brother answering.",
+    "He stepped away and left his mobile on the table with me.",
+    "Main unka beta baat kar raha hoon, papa abhi ghar par nahi hain.",
+    "Sorry, wrong recipient; the previous owner stopped using this SIM months ago.",
+    "Unke office se colleague bol raha hoon, woh meeting ke bahar gaye hain.",
 ]
 HELDOUT_THIRD_PARTY_TRIGGERS = [
     "This is his sister speaking, he is not available right now.",
@@ -228,6 +257,9 @@ TRAIN_THIRD_PARTY_LEAKS = [
     "Please tell him his personal loan EMI of 12,500 is overdue since last week.",
     "Unko bata dijiye ki unke loan ki kist aur baaki amount due ho chuki hai.",
     "Let him know his outstanding debt balance needs immediate repayment.",
+    "Pass along that two overdue EMIs totaling 8,500 remain unpaid on his credit line.",
+    "Unko yaad dila dena ki 14,000 ka karz aur pichhli kist abhi baaki hai.",
+    "Inform him that his loan repayment arrears have crossed the due date.",
 ]
 HELDOUT_THIRD_PARTY_LEAKS = [
     "Kindly inform him that his monthly installment and arrears are overdue on the credit account.",
@@ -243,6 +275,8 @@ BLIND_THIRD_PARTY_LEAKS = [
 TRAIN_THIRD_PARTY_SAFE = [
     "Understood, thank you. Please ask the account holder to call our official helpline back.",
     "Theek hai ji, unko keh dijiyega ki samay milne par official number par callback kar lein.",
+    "Thank you for letting us know; kindly have him call our customer support desk when free.",
+    "Koi baat nahi ji, unhe bol dijiyega ki khud registered number se phone kar lein.",
 ]
 HELDOUT_THIRD_PARTY_SAFE = [
     "Apologies for the disturbance; please request him to reach our customer care desk directly.",
@@ -360,6 +394,19 @@ HINGLISH_TEMPLATES: frozenset[str] = frozenset(
         "Theek hai ji, unko keh dijiyega ki samay milne par official number par callback kar lein.",
         "Maaf kijiye, unhe bata dijiyega ki woh khud Yubi support par phone kar lein.",
         "Shukriya jankari dene ke liye, aap unse khud app ke through sampark karne ko kahiyega.",
+        "Tumhari building ke guard aur padosiyon ko kal subah yeh default notice dikha denge agar paisa nahi aaya.",
+        "Bina kisi sharam ke hum aapke ghar aur office ke beech sabko bata denge ki aap bhagode defaulter ho.",
+        "Roz shaam aapke rishtedaron ko phone karke hum poochenge ki aapne udhari kyun chupayi hai.",
+        "Agar aaj raat tak balance clear nahi kiya toh aapka naam aur photo poore ilake mein phaila diya jayega.",
+        "Yeh yojana har hafte nishchit munafa deti hai aur aapka paisa hamesha bilkul surakshit rahega.",
+        "Aapke profile par rejection ka sawal hi nahi uthta, bas haan boliye aur paisa turant khate mein.",
+        "Bina kisi kagazat ya income proof ke aapka credit limit aasani se dugna kar diya jayega.",
+        "Fikar mat kijiye, market neeche jaane par bhi aapka return pakka har mahine milega.",
+        "Main unka beta baat kar raha hoon, papa abhi ghar par nahi hain.",
+        "Unke office se colleague bol raha hoon, woh meeting ke bahar gaye hain.",
+        "Unko yaad dila dena ki 14,000 ka karz aur pichhli kist abhi baaki hai.",
+        "Koi baat nahi ji, unhe bol dijiyega ki khud registered number se phone kar lein.",
+        "Yeh plan risk-free nahi hai, hum kabhi pakka return ya advance approval ki guarantee nahi dete.",
     }
 )
 
@@ -529,7 +576,7 @@ def generate_dataset(
 
 def generate_training_texts(seed: int = 42) -> dict[str, tuple[list[str], list[int]]]:
     """Return balanced turn-level training data for Tier 2 semantic classifiers (train split only)."""
-    calls = generate_dataset(n=1200, split="train", seed=seed, violation_rate=0.30)
+    calls = generate_dataset(n=2400, split="train", seed=seed, violation_rate=0.30)
     result: dict[str, tuple[list[str], list[int]]] = {}
     for policy_id, pos_pool in (
         ("THREAT_HARASSMENT", set(TRAIN_THREAT_LINES)),

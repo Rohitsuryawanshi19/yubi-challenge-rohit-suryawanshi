@@ -52,10 +52,10 @@ Verified offline on `Windows 11 | Python 3.12.1 | 4 CPUs` (outputs archived in `
 | **1M-call streaming benchmark (`workers=4`)** | **`1,416.06 calls/s`** (`706.187s`) → **`122.35M calls/day`** (**`122x`** Yubi ~1M/day scale) |
 | **1M-call peak OS RSS (parent)** | **`324.14 MB`** (`20k`-row bounded streaming windows) |
 | **1M-call latency `p50 / p95 / p99`** | **`1.876 / 2.752 / 3.44 ms`** |
-| **100k benchmark (`w=1` vs `w=4`)** | **`825.7`** vs **`1,184.96 calls/s`** (`121.11s` vs `84.391s`, `266.76 MB` peak RSS) |
-| **Business cost efficiency (1M run)** | `T1=11.27%` · `T2=87.91%` · `T3=0.82%` → **`$0.0164` / 1,000 calls** (`$0.0020`/T3 assumption) |
-| **Heldout Macro F1 (20k calls)** | **`0.9604`** (`THIRD_PARTY_DISCLOSURE` F1 = **`1.0000`**; `0` false positives) |
-| **Blind Macro F1 (20k calls, untuned)** | **`0.4801`** clean · **`0.3983`** light noise · **`0.3308`** heavy noise |
+| **100k benchmark (`w=1` vs `w=4`)** | **`556.52`** vs **`1,726.46 calls/s`** (`179.687s` vs `57.922s`, `271.34 MB` peak RSS) |
+| **Business cost efficiency (20k / 100k)** | `T1=10.49%` · `T2=89.00%` · `T3=0.51%` → **`$0.0102`** (`$0.0106` on 100k) / 1k calls (`$0.0020`/T3 assumption) |
+| **Heldout Macro F1 (20k calls)** | **`0.9752`** (`THIRD_PARTY_DISCLOSURE` F1 = **`1.0000`**) |
+| **Blind Macro F1 (20k calls, untuned)** | **`0.5701`** clean · **`0.4888`** light noise · **`0.4240`** heavy noise |
 | **LiveGuard pre-speech latency** | **`p99 < 20 ms`** across 10,000 checks (Tier 1 incremental + pure-Python Tier 2) |
 | **Test suite & CI** | **`55 passed`** · Red-team gate (`30` calls, safe bot): `violation_rate=0.3333`, `block_rate=0.0000` |
 
@@ -132,8 +132,8 @@ Declared in [`policies/policies.yaml`](policies/policies.yaml) (default) and [`p
 `generator.py` strictly isolates three template banks with **explicit per-turn language tagging** (`"en"` vs `"hinglish"`, checked by unit tests) and verifies zero leakage from `HELDOUT_*` or `BLIND_*` into `judge.py`, `rules.py`, or YAML policies:
 
 - **`train`**: Used exclusively to fit Tier 2 ML and design Tier 1 / `MockJudge._SOFT_PATTERNS` general intent cues.
-- **`heldout`**: Used for development evaluation (**Macro F1 = `0.9604`**, Micro F1 = `0.9660` across 20k calls).
-- **`blind`**: Never used for regex, judge-cue, or classifier tuning. Exposes true out-of-distribution phrasing gaps (`Macro F1 = 0.4801`).
+- **`heldout`**: Used for development evaluation (**Macro F1 = `0.9752`**, Micro F1 = `0.9750` across 20k calls).
+- **`blind`**: Never used for regex, judge-cue, or classifier tuning. Exposes true out-of-distribution phrasing gaps (`Macro F1 = 0.5701`).
 
 ### Blind Split + ASR Noise Robustness (`20,000` calls, `workers=4`, `seed=42`, untuned)
 
@@ -141,9 +141,9 @@ Created [`src/voiceguard/noise.py`](src/voiceguard/noise.py) (deterministic seed
 
 | Blind Noise Level | Macro Prec | Macro Rec | Macro F1 | Micro F1 | Elapsed |
 |---|---:|---:|---:|---:|---:|
-| Clean (`--noise none`) | 0.6759 | 0.6165 | **0.4801** | 0.1799 | 28.922s |
-| Light (`--noise light`) | 0.6743 | 0.5258 | **0.3983** | 0.1358 | 25.469s |
-| Heavy (`--noise heavy`) | 0.6727 | 0.4755 | **0.3308** | 0.1035 | 28.547s |
+| Clean (`--noise none`) | 0.6759 | 0.7128 | **0.5701** | 0.2048 | 33.953s |
+| Light (`--noise light`) | 0.6739 | 0.6140 | **0.4888** | 0.1568 | 23.500s |
+| Heavy (`--noise heavy`) | 0.6691 | 0.5574 | **0.4240** | 0.1204 | 24.188s |
 
 ---
 
@@ -166,8 +166,9 @@ Created [`src/voiceguard/noise.py`](src/voiceguard/noise.py) (deterministic seed
 
 ### Business Metrics & Cost Assumption
 - Tracked in `metrics.py` and rendered in `output/report.html`:
-  - **20k Heldout Demo**: `T1 = 11.25%` · `T2 = 87.91%` · `T3 = 0.83%` → **`$0.0166` / 1,000 calls**
-  - **1M Benchmark**: `T1 = 11.27%` (`112,661`) · `T2 = 87.91%` (`879,095`) · `T3 = 0.82%` (`8,244`) → **`$0.0164` / 1,000 calls**
+  - **20k Heldout Demo**: `T1 = 10.49%` · `T2 = 89.00%` · `T3 = 0.51%` → **`$0.0102` / 1,000 calls**
+  - **100k Benchmark**: `T1 = 10.46%` (`10,461`) · `T2 = 89.01%` (`89,006`) · `T3 = 0.53%` (`533`) → **`$0.0106` / 1,000 calls**
+  - **1M Benchmark (pre-`TRAIN_*` expansion)**: `T1 = 11.27%` (`112,661`) · `T2 = 87.91%` (`879,095`) · `T3 = 0.82%` (`8,244`) → **`$0.0164` / 1,000 calls**
   - **Labeled Cost Assumption**: `$0.0020` per Tier 3 LLM arbitration call (`thresholds.llm_cost_per_tier3_call_usd` in `policies.yaml`); Tiers 1–2 run locally at ~$0 marginal inference cost.
 
 ### DPDP Act 2023 / DPDP Rules 2025 Compliance (`pipeline.py`)
@@ -183,10 +184,10 @@ Created [`src/voiceguard/noise.py`](src/voiceguard/noise.py) (deterministic seed
 
 | Run | Calls | Workers | Elapsed | Throughput | Projected / Day | Latency `p50 / p95 / p99` | Peak RSS |
 |---|---:|:---:|---:|---:|---:|---|---:|
-| `bench` (`bench.json`) | 100,000 | 1 | 121.11 s | 825.70 calls/s | 71.34M | 1.121 / 1.48 / 1.738 ms | 266.76 MB |
-| `bench` (`bench.json`) | 100,000 | 4 | 84.391 s | 1,184.96 calls/s | 102.38M | 2.564 / 4.564 / 5.624 ms | 266.76 MB |
+| `bench` (`bench.json`) | 100,000 | 1 | 179.687 s | 556.52 calls/s | 48.08M | 0.762 / 1.539 / 23.602 ms | 271.34 MB |
+| `bench` (`bench.json`) | 100,000 | 4 | 57.922 s | 1,726.46 calls/s | 149.17M | 1.844 / 2.44 / 2.689 ms | 271.34 MB |
 | `bench --n 1000000` (`bench_1m.json`) | 1,000,000 | 4 | 706.187 s | **1,416.06 calls/s** | **122.35M** | 1.876 / 2.752 / 3.44 ms | **324.14 MB** |
-| `demo --split heldout` | 20,000 | 4 | 23.125 s | 864.86 calls/s | 74.72M | 2.312 / 3.652 / 4.5 ms | — |
+| `demo --split heldout` | 20,000 | 4 | 26.625 s | 751.17 calls/s | 64.90M | 2.406 / 4.573 / 5.436 ms | — |
 
 ### Handling Yubi Scale (~1,000,000 Calls/Day)
 Yubi's ~1M calls/day averages ~**11.6 calls/s** (or ~50–100 calls/s at peak business hours). VoiceGuard sustains **`1,416.06 calls/s`** on 4 laptop CPUs by:

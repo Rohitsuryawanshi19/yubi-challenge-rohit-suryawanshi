@@ -2,7 +2,7 @@
 Candidate Name: Rohit Kailas Suryawanshi ;
 Institution & Roll: Vellore Institute of Technology | 23BCE10908 ;
 GitHub link: https://github.com/Rohitsuryawanshi19/yubi-challenge-rohit-suryawanshi ;
-Target Commit Hash: 11085644772f4fc3b81e6002bfe32ec32d4b1e25
+Target Commit Hash: 245d5a82f77b22634ed3114e72dff1db87045e41
 
 ## 1. Problem Definition
 Regulated voice agents at Yubi scale (~1M calls/day) need automated compliance auditing across 9 policies (`AI_DISCLOSURE`, `RECORDING_CONSENT`, `PII_LEAK`, `OPT_OUT_RESPECT`, `CALLING_HOURS`, `THREAT_HARASSMENT`, `UNAUTHORIZED_PROMISE`, `HUMAN_ESCALATION`, `THIRD_PARTY_DISCLOSURE`) plus DPDP Act retention/erasure controls. Six invariants must hold: exactly-once verdicts (`I1`), determinism (`I2`), zero stored raw PII (`I3`), no dropped `CRITICAL` calls (`I4`), crash-free malformed input (`I5`), multiprocess parity (`I6`).
@@ -35,10 +35,10 @@ A compliance team runs `voiceguard audit` on daily transcripts, or embeds `LiveG
 ## 6. Empirical Benchmarks
 **Environment:** Windows 11, Python 3.12.1, 4 CPUs, offline. **Data:** synthetic generator with disjoint `train`/`heldout`/`blind` templates, not real ASR.
 - **Tests:** `55 passed`.
-- **Heldout (20k, w=4):** Macro F1 `0.9604`, `864.86 calls/s`, p50/p95/p99 `2.312/3.652/4.5 ms`.
-- **Blind (20k, never tuned on):** Macro F1 `0.4801`; light noise `0.3983`; heavy noise `0.3308`.
-- **100k:** `w=1` `825.7 calls/s`; `w=4` `1184.96 calls/s`.
-- **1M streamed (w=4):** `1416.06 calls/s` (~`122x` Yubi's ~1M/day), p99 `3.44 ms`, peak RSS `324.14 MB`, tier split `11.27/87.91/0.82%`.
+- **Heldout (20k, w=4):** Macro F1 `0.9752`, `751.17 calls/s`, p50/p95/p99 `2.406/4.573/5.436 ms`, Est Cost/1k `$0.0102`.
+- **Blind (20k, never tuned on):** Macro F1 `0.5701`; light noise `0.4888`; heavy noise `0.4240`.
+- **100k:** `w=1` `556.52 calls/s` (`179.687s`); `w=4` `1726.46 calls/s` (`57.922s`, peak RSS `271.34 MB`, tier split `10.46/89.01/0.53%`).
+- **1M streamed (w=4):** `1416.06 calls/s` (`706.187s`, ~`122x` Yubi's ~1M/day), p99 `3.44 ms`, peak RSS `324.14 MB`, tier split `11.27/87.91/0.82%`.
 
 The heldout-to-blind gap is the honest generalisation estimate.
 
@@ -51,7 +51,7 @@ The heldout-to-blind gap is the honest generalisation estimate.
 **Tools:** Antigravity coding assistant for scaffolding, profiling, tests and verification runs.
 
 **Flawed AI output found and fixed:**
-1. **Test-set leakage.** The AI wrote `MockJudge` cues by copying phrases from heldout templates ("society gate", "sure-shot"), inflating heldout F1 to `1.0`. I spotted the exact strings in both files, rebuilt the cues from train data only, added an untouched `blind` split and a test that fails if heldout strings appear in detector files. Honest scores: `0.9604` / `0.4801`.
+1. **Test-set leakage.** The AI wrote `MockJudge` cues by copying phrases from heldout templates ("society gate", "sure-shot"), inflating heldout F1 to `1.0`. I spotted the exact strings in both files, rebuilt the cues from train data only, added an untouched `blind` split and a test that fails if heldout strings appear in detector files. Honest scores after expanding train paraphrases: `0.9752` / `0.5701`.
 2. **Wrong language labels.** The generator drew `language` randomly (`rng.random() < 0.35`), so Hinglish calls were labelled `en`. I tagged each template and track the turns actually used.
 3. **Parallel speedup only `1.3x`.** Profiling showed `pool.map` chunk barriers, BLAS thread oversubscription and duplicate PII scans. Fixed with `imap_unordered`, single-thread workers and one scan per call.
 4. **Smaller bugs:** `str` vs `repr` call-ID hash mismatch, `AI_DISCLOSURE` regex false positives, Devanagari `\b` failures on matras.
