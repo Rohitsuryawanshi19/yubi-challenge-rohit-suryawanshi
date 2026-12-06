@@ -1,7 +1,7 @@
 # Problem 4 - AI Voice Agent Safety & Invariant Verification
-Candidate Name: Rohit Kailas Suryawanshi
-Institution & Roll: Vellore Institute of Technology | 23BCE10908
-GitHub link: https://github.com/Rohitsuryawanshi19/yubi-challenge-rohit-suryawanshi
+Candidate Name: Rohit Kailas Suryawanshi ;
+Institution & Roll: Vellore Institute of Technology | 23BCE10908 ;
+GitHub link: https://github.com/Rohitsuryawanshi19/yubi-challenge-rohit-suryawanshi ;
 Target Commit Hash: 11085644772f4fc3b81e6002bfe32ec32d4b1e25
 
 ## 1. Problem Definition
